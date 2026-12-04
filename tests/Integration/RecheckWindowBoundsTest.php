@@ -60,7 +60,7 @@ it('refuses what DateInterval itself would refuse', function() {
 });
 
 it('leaves every accepted value usable as an interval', function(string $attribute, string $unit) {
-    // The largest the rule now allows still has to make a date.
+    // The largest the rule allows still has to make a date.
     $max = $unit === 'D' ? 3650 : 8760;
 
     expect(windowAccepts($attribute, $max))->toBeTrue();

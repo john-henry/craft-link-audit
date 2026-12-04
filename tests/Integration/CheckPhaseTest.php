@@ -174,8 +174,7 @@ function laQuiesceUrls(): void
  * The chain is over when the offset has caught the pinned total, which is the
  * same condition the batch runner spawns on. Every other round has to move the
  * offset: a round that stands still is a round the runner would answer by
- * spawning another copy that stands still too, for ever, and this helper used to
- * absorb exactly that by returning quietly instead.
+ * spawning another copy that stands still too, for ever.
  *
  * @param callable|null $afterRound Called with the job after each round, for a
  *                                  test that wants to change the pending set
@@ -348,6 +347,41 @@ it('counts the broken ones onto the scan as it goes', function() {
     expect((int)laCheckScanRow($scanId)['urlsBroken'])->toBe(6)
         ->and((int)laCheckScanRow($scanId)['urlsChecked'])->toBe(6)
         ->and(laCheckUrlRow($ids[0])['status'])->toBe(UrlStatus::Broken->value);
+});
+
+it('moves the scan counters as each URL settles, not once the chunk is done', function() {
+    $settings = LinkAudit::getInstance()->getSettings();
+    $settings->minHostDelayMs = 0;
+    $settings->retryCount = 0;
+    // One at a time, so each answer lands before the next request goes out.
+    $settings->maxConcurrentPerHost = 1;
+
+    laQuiesceUrls();
+    $ids = laPendingUrls(3);
+    $scanId = laCheckScan();
+    $seen = [];
+
+    // The progress pane reads these counters while the chunk is still running,
+    // so a slow host late in a chunk must not hold back the URLs already
+    // answered ahead of it.
+    $sent = [];
+    laMockChecker(static function() use ($scanId, &$seen): Response {
+        $row = laCheckScanRow($scanId);
+        $seen[] = [(int)$row['urlsChecked'], (int)$row['urlsBroken']];
+
+        return new Response(404);
+    }, $sent);
+
+    $checked = LinkAudit::getInstance()->getScanService()->checkChunk(
+        array_map(static fn(int $id): array => laCheckUrlRow($id), $ids),
+        $scanId,
+    );
+
+    // A 404 to the HEAD is asked again with a GET, so each URL is seen twice.
+    expect(array_values(array_unique($seen, SORT_REGULAR)))->toBe([[0, 0], [1, 1], [2, 2]])
+        ->and($checked)->toBe(3)
+        ->and((int)laCheckScanRow($scanId)['urlsChecked'])->toBe(3)
+        ->and((int)laCheckScanRow($scanId)['urlsBroken'])->toBe(3);
 });
 
 it('leaves a URL the host asked to be left alone still pending, and does not ask again', function() {

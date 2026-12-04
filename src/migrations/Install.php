@@ -9,6 +9,9 @@ namespace johnhenry\linkaudit\migrations;
 use Craft;
 use craft\db\Migration;
 use craft\db\Table;
+use johnhenry\linkaudit\records\ChangeRecord;
+use johnhenry\linkaudit\records\DigestRecord;
+use johnhenry\linkaudit\records\HistoryRecord;
 use johnhenry\linkaudit\records\HostRecord;
 use johnhenry\linkaudit\records\IgnoreRecord;
 use johnhenry\linkaudit\records\ReferenceRecord;
@@ -46,10 +49,108 @@ class Install extends Migration
         $this->_createReferencesTable();
         $this->_createIgnoresTable();
         $this->_createHostsTable();
+        self::createHistoryTables($this);
+        self::createDigestsTable($this);
 
         Craft::$app->getDb()->getSchema()->refresh();
 
         return true;
+    }
+
+    /**
+     * Creates the table recording when each weekly summary went out, unless it
+     * exists.
+     *
+     * Static so the migration that adds it to an existing install builds exactly
+     * what a fresh install gets.
+     *
+     * @param Migration $migration The migration doing the work.
+     * @return void
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public static function createDigestsTable(Migration $migration): void
+    {
+        $table = DigestRecord::tableName();
+
+        if ($migration->db->tableExists($table)) {
+            return;
+        }
+
+        $migration->createTable($table, [
+            'id' => $migration->primaryKey(),
+            'dateSent' => $migration->dateTime()->notNull(),
+            'dateCreated' => $migration->dateTime()->notNull(),
+            'dateUpdated' => $migration->dateTime()->notNull(),
+            'uid' => $migration->uid(),
+        ]);
+
+        $migration->createIndex(null, $table, ['dateSent'], false);
+    }
+
+    /**
+     * Creates the history and changes tables, skipping either that exists.
+     *
+     * Static so the migration that adds them to an existing install builds
+     * exactly what a fresh install gets.
+     *
+     * @param Migration $migration The migration doing the work.
+     * @return void
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public static function createHistoryTables(Migration $migration): void
+    {
+        $table = ChangeRecord::tableName();
+
+        if (!$migration->db->tableExists($table)) {
+            $migration->createTable($table, [
+                'id' => $migration->primaryKey(),
+                'siteId' => $migration->integer()->notNull(),
+                'scanId' => $migration->integer()->null(),
+                'urlHash' => $migration->char(40)->notNull(),
+                'url' => $migration->text()->notNull(),
+                'kind' => $migration->enum('kind', [
+                    ChangeRecord::KIND_NEW,
+                    ChangeRecord::KIND_FIXED,
+                    ChangeRecord::KIND_DISMISSED,
+                ])->notNull(),
+                // Set on a `new` row while the address is still broken, so the
+                // next scan reads what was broken last time without replaying
+                // every change.
+                'isOpen' => $migration->boolean()->notNull()->defaultValue(false),
+                'dateCreated' => $migration->dateTime()->notNull(),
+                'dateUpdated' => $migration->dateTime()->notNull(),
+                'uid' => $migration->uid(),
+            ]);
+
+            $migration->createIndex(null, $table, ['siteId', 'isOpen'], false);
+            $migration->createIndex(null, $table, ['siteId', 'kind', 'dateCreated'], false);
+            $migration->addForeignKey(null, $table, ['siteId'], Table::SITES, ['id'], 'CASCADE', null);
+            // History outlives the scan rows, which are pruned on a retention window.
+            $migration->addForeignKey(null, $table, ['scanId'], ScanRecord::tableName(), ['id'], 'SET NULL', null);
+        }
+
+        $table = HistoryRecord::tableName();
+
+        if (!$migration->db->tableExists($table)) {
+            $migration->createTable($table, [
+                'id' => $migration->primaryKey(),
+                'siteId' => $migration->integer()->notNull(),
+                'scanId' => $migration->integer()->null(),
+                'broken' => $migration->integer()->notNull()->defaultValue(0),
+                'new' => $migration->integer()->notNull()->defaultValue(0),
+                'fixed' => $migration->integer()->notNull()->defaultValue(0),
+                'dismissed' => $migration->integer()->notNull()->defaultValue(0),
+                'dateCreated' => $migration->dateTime()->notNull(),
+                'dateUpdated' => $migration->dateTime()->notNull(),
+                'uid' => $migration->uid(),
+            ]);
+
+            $migration->createIndex(null, $table, ['siteId', 'dateCreated'], false);
+            $migration->addForeignKey(null, $table, ['siteId'], Table::SITES, ['id'], 'CASCADE', null);
+            $migration->addForeignKey(null, $table, ['scanId'], ScanRecord::tableName(), ['id'], 'SET NULL', null);
+        }
     }
 
     /**
@@ -64,6 +165,9 @@ class Install extends Migration
      */
     public function safeDown(): bool
     {
+        $this->dropTableIfExists(DigestRecord::tableName());
+        $this->dropTableIfExists(ChangeRecord::tableName());
+        $this->dropTableIfExists(HistoryRecord::tableName());
         $this->dropTableIfExists(ReferenceRecord::tableName());
         $this->dropTableIfExists(UrlRecord::tableName());
         $this->dropTableIfExists(ScanRecord::tableName());

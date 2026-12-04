@@ -108,7 +108,7 @@ function navBadgeItem(): ?array
 // The numbers
 // ---------------------------------------------------------------------------
 
-it('badges the section with the broken count and each list with its own', function() {
+it('badges the section and the Links entry with the broken count alone', function() {
     navBadgeReader();
     navBadgeClearUrls();
 
@@ -140,33 +140,22 @@ it('badges the section with the broken count and each list with its own', functi
 
     expect($item)->not->toBeNull()
         ->and($item['badgeCount'])->toBe(3)
-        ->and($item['subnav']['broken']['badgeCount'])->toBe(3)
-        ->and($item['subnav']['redirects']['badgeCount'])->toBe(1)
-        ->and($item['subnav']['blocked']['badgeCount'])->toBe(1)
-        ->and($item['subnav']['no-answer']['badgeCount'])->toBe(1)
-        // A URL holding the ignored verdict without a dismissal behind it, a
-        // rule-quieted one or a skipped scheme, is not on the Ignored screen,
-        // so it earns that screen no badge.
-        ->and($item['subnav']['ignored'])->not->toHaveKey('badgeCount')
+        // The other lists are counted in the Links screen's own sidebar. In
+        // the nav only the broken number earns a badge, since it is the one
+        // somebody has to act on.
+        ->and($item['subnav']['links']['badgeCount'])->toBe(3)
         // The overview is not a list of anything, so there is nothing to count
         // on it.
         ->and($item['subnav']['overview'])->not->toHaveKey('badgeCount');
 });
 
-it('counts only the permanent redirects, since a temporary one is nobody here to fix', function() {
+it('gives the lists one Links entry rather than one each', function() {
     navBadgeReader();
-    navBadgeClearUrls();
 
-    navBadgeSeed(
-        'https://example.com/nav-badge-moved-for-good',
-        new Verdict(status: UrlStatus::Redirect, httpStatus: 301, redirectPermanent: true),
-    );
-    navBadgeSeed(
-        'https://example.com/nav-badge-moved-for-now',
-        new Verdict(status: UrlStatus::Redirect, httpStatus: 302, redirectPermanent: false),
-    );
+    $handles = array_keys(navBadgeItem()['subnav']);
 
-    expect(navBadgeItem()['subnav']['redirects']['badgeCount'])->toBe(1);
+    expect($handles)->toContain('overview', 'links')
+        ->and(array_intersect($handles, ['broken', 'redirects', 'blocked', 'no-answer', 'ignored']))->toBe([]);
 });
 
 it('leaves the badge off altogether rather than showing a nought', function() {
@@ -178,7 +167,7 @@ it('leaves the badge off altogether rather than showing a nought', function() {
     expect($item)->not->toBeNull()
         ->and($item)->not->toHaveKey('badgeCount');
 
-    foreach (['overview', 'broken', 'redirects', 'blocked', 'no-answer', 'ignored'] as $key) {
+    foreach (['overview', 'links'] as $key) {
         expect($item['subnav'][$key])->not->toHaveKey('badgeCount');
     }
 });
@@ -266,7 +255,7 @@ it('drops an ignored URL off the broken badge the moment it is ignored', functio
     $item = navBadgeItem();
 
     expect($item)->not->toHaveKey('badgeCount')
-        ->and($item['subnav']['ignored']['badgeCount'])->toBe(1);
+        ->and($item['subnav']['links'])->not->toHaveKey('badgeCount');
 });
 
 // ---------------------------------------------------------------------------

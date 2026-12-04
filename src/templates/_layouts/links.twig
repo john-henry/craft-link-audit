@@ -1,0 +1,44 @@
+{% extends '_layouts/cp' %}
+
+{% set selectedSubnavItem = 'links' %}
+
+{% set crumbs = [
+    { label: 'Link Audit'|t('link-audit'), url: cpUrl('link-audit', { site: siteHandle }) },
+    { label: 'Links'|t('link-audit'), url: cpUrl('link-audit/links', { site: siteHandle }) },
+    { label: title },
+] %}
+
+{% if sites|length > 1 %}
+    {% set crumbs = [{
+        id: 'site-crumb',
+        icon: 'world',
+        label: site.name|t('site'),
+        menu: { items: siteMenuItems(sites, site), label: 'Select site'|t('app') },
+    }]|merge(crumbs) %}
+{% endif %}
+
+{% set sources = {
+    broken: 'Broken'|t('link-audit'),
+    redirects: 'Redirects'|t('link-audit'),
+    blocked: 'Unverifiable'|t('link-audit'),
+    'no-answer': 'No Answer'|t('link-audit'),
+    ignored: 'Ignored'|t('link-audit'),
+} %}
+
+{% block sidebar %}
+    <nav aria-label="{{ 'Lists of links'|t('link-audit') }}">
+        <ul>
+            {% for key, label in sources %}
+                <li>
+                    <a href="{{ cpUrl('link-audit/links/' ~ key, { site: siteHandle }) }}"
+                       {% if key == list %}class="sel" aria-current="page"{% endif %}>
+                        <span class="label">{{ label }}</span>
+                        {% if listCounts[key] ?? 0 %}
+                            <span class="badge">{{ listCounts[key]|number }}</span>
+                        {% endif %}
+                    </a>
+                </li>
+            {% endfor %}
+        </ul>
+    </nav>
+{% endblock %}

@@ -24,6 +24,7 @@ use craft\log\MonologTarget;
 use craft\queue\Queue;
 use craft\services\Dashboard;
 use craft\services\Gc;
+use craft\services\Mcp;
 use craft\services\UserPermissions;
 use craft\web\UrlManager;
 use johnhenry\linkaudit\controllers\BaseController;
@@ -31,6 +32,7 @@ use johnhenry\linkaudit\enums\UrlStatus;
 use johnhenry\linkaudit\helpers\ScannableElementTypes;
 use johnhenry\linkaudit\jobs\ExtractElementLinks;
 use johnhenry\linkaudit\LinkAudit;
+use johnhenry\linkaudit\mcp\Capabilities;
 use johnhenry\linkaudit\models\SettingsModel;
 use johnhenry\linkaudit\services\UninstallService;
 use johnhenry\linkaudit\widgets\BrokenLinksWidget;
@@ -109,25 +111,9 @@ trait PluginTrait
                 'label' => Craft::t('link-audit', 'Overview'),
                 'url' => 'link-audit' . $suffix,
             ],
-            'broken' => [
-                'label' => Craft::t('link-audit', 'Broken'),
-                'url' => 'link-audit/broken' . $suffix,
-            ],
-            'redirects' => [
-                'label' => Craft::t('link-audit', 'Redirects'),
-                'url' => 'link-audit/redirects' . $suffix,
-            ],
-            'blocked' => [
-                'label' => Craft::t('link-audit', 'Unverifiable'),
-                'url' => 'link-audit/blocked' . $suffix,
-            ],
-            'no-answer' => [
-                'label' => Craft::t('link-audit', 'No Answer'),
-                'url' => 'link-audit/no-answer' . $suffix,
-            ],
-            'ignored' => [
-                'label' => Craft::t('link-audit', 'Ignored'),
-                'url' => 'link-audit/ignored' . $suffix,
+            'links' => [
+                'label' => Craft::t('link-audit', 'Links'),
+                'url' => 'link-audit/links' . $suffix,
             ],
         ];
 
@@ -250,17 +236,14 @@ trait PluginTrait
     // =========================================================================
 
     /**
-     * Hangs the verdict counts off the navigation item and its subnav.
+     * Hangs the broken count off the navigation item and its Links entry.
      *
-     * The section's own badge is the broken count, since that is the only one of
-     * them that is work somebody has to do; the rest sit beside the screen that
-     * lists them. Redirects counts the permanent ones only, for the same reason:
-     * a temporary redirect is the far end's business, a permanent one is an
-     * address the content still holds after it moved.
+     * Broken is the only count that is work somebody has to do. The Links
+     * screen's own source list carries the rest.
      *
      * Scoped to the site the control panel is currently on, which is the site
-     * every one of these links already carries, so a badge cannot promise a
-     * number the screen behind it then disagrees with.
+     * these links already carry, so a badge cannot promise a number the screen
+     * behind it then disagrees with.
      *
      * The counts come out of the cache rather than the database. This runs on
      * every control panel page load there is, including the ones that have
@@ -289,29 +272,11 @@ trait PluginTrait
             return;
         }
 
-        $badges = [
-            'broken' => (int)($counts[UrlStatus::Broken->value] ?? 0),
-            'redirects' => (int)($counts['permanentRedirect'] ?? 0),
-            'blocked' => (int)($counts[UrlStatus::Blocked->value] ?? 0),
-            'no-answer' => (int)($counts[UrlStatus::Unreachable->value] ?? 0),
-            // Dismissals rather than the ignored verdict count: the Ignored
-            // screen only lists decisions people made, and a badge promising
-            // rule-quieted rows the screen will not show is a badge that lies.
-            'ignored' => (int)($counts['dismissed'] ?? 0),
-        ];
+        $broken = (int)($counts[UrlStatus::Broken->value] ?? 0);
 
-        // The key is left off at zero rather than set to it. Craft's own chrome
-        // reads a zero as no badge either way, so this changes nothing on
-        // screen; it means the item carries only the keys it actually has
-        // something to say with.
-        foreach ($badges as $key => $count) {
-            if ($count > 0) {
-                $item['subnav'][$key]['badgeCount'] = $count;
-            }
-        }
-
-        if ($badges['broken'] > 0) {
-            $item['badgeCount'] = $badges['broken'];
+        if ($broken > 0) {
+            $item['subnav']['links']['badgeCount'] = $broken;
+            $item['badgeCount'] = $broken;
         }
     }
 
@@ -476,11 +441,9 @@ trait PluginTrait
             static function(RegisterUrlRulesEvent $e): void {
                 $e->rules = array_merge($e->rules, [
                     'link-audit' => 'link-audit/dashboard/index',
-                    'link-audit/broken' => 'link-audit/urls/broken',
-                    'link-audit/redirects' => 'link-audit/urls/redirects',
-                    'link-audit/blocked' => 'link-audit/urls/blocked',
-                    'link-audit/no-answer' => 'link-audit/urls/no-answer',
-                    'link-audit/ignored' => 'link-audit/urls/ignored',
+                    'link-audit/links' => 'link-audit/urls/links',
+                    'link-audit/links/<list:broken|redirects|blocked|no-answer|ignored>' => 'link-audit/urls/links',
+                    'link-audit/<list:broken|redirects|blocked|no-answer|ignored>' => 'link-audit/urls/legacy-list',
                     'link-audit/url' => 'link-audit/urls/detail',
                     'link-audit/settings' => 'link-audit/settings/index',
                     'link-audit/settings/scanning' => 'link-audit/settings/scanning',
@@ -619,7 +582,8 @@ trait PluginTrait
     }
 
     /**
-     * Hangs the fallback schedule off Craft's garbage collection.
+     * Hangs the fallback schedule and the weekly summary off Craft's garbage
+     * collection.
      *
      * Garbage collection is the nearest thing Craft has to a heartbeat on an
      * install with no cron, which is the only reason this is here. It is a
@@ -643,6 +607,12 @@ trait PluginTrait
                 LinkAudit::$plugin->getScanService()->runScheduledScan();
             } catch (Throwable $e) {
                 Craft::error('Could not queue the scheduled scan: ' . $e->getMessage(), 'link-audit');
+            }
+
+            try {
+                LinkAudit::$plugin->getNotificationService()->sendDigestIfDue();
+            } catch (Throwable $e) {
+                Craft::error('Could not send the weekly link summary: ' . $e->getMessage(), 'link-audit');
             }
 
             try {
@@ -718,6 +688,31 @@ trait PluginTrait
                 dateFormat: 'Y-m-d H:i:s',
             ),
         ]);
+    }
+
+    /**
+     * Offers the report tools to Craft's MCP servers.
+     *
+     * Craft only has MCP from 5.12, so on anything older there is nothing to
+     * register with and the tools stay out of the way.
+     *
+     * @return void
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    private function _registerMcpCapabilities(): void
+    {
+        if (!class_exists(Mcp::class)) {
+            return;
+        }
+
+        Event::on(
+            Mcp::class,
+            Mcp::EVENT_REGISTER_CAPABILITY_TYPES,
+            static function(RegisterComponentTypesEvent $event) {
+                $event->types[] = Capabilities::class;
+            },
+        );
     }
 
     /**

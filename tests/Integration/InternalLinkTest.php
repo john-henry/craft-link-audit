@@ -243,6 +243,55 @@ it('keeps a site scoped route to the site it was defined for', function() {
     'This project has no second site with a site scoped route to resolve against.',
 );
 
+it('compiles a route whose parameter regex holds an unescaped slash', function() {
+    // `<name:[^/]+>` is ordinary route syntax that Yii accepts because it
+    // delimits with `#`; a slash-delimited pattern would end at the `/` in the
+    // character class and fail to compile.
+    $toRegex = new ReflectionMethod(ilResolver(), '_patternToRegex');
+    $regex = $toRegex->invoke(ilResolver(), 'plugins/<pluginSlug:[^/]+>/docs/search-index.json');
+
+    expect(preg_match($regex, ''))->toBe(0)
+        ->and(preg_match($regex, 'plugins/link-audit/docs/search-index.json'))->toBe(1)
+        ->and(preg_match($regex, 'plugins/link/audit/docs/search-index.json'))->toBe(0)
+        ->and(preg_match($regex, 'plugins/link-audit/docs/search-indexXjson'))->toBe(0)
+        ->and(preg_match($regex, 'plugins//docs/search-index.json'))->toBe(0);
+});
+
+it('resolves a link through a route whose parameter regex holds an unescaped slash', function() {
+    $toRegex = new ReflectionMethod(ilResolver(), '_patternToRegex');
+    $memo = new ReflectionProperty(ilResolver(), '_routePatterns');
+    $memo->setValue(ilResolver(), [
+        ilSiteId() => [$toRegex->invoke(ilResolver(), 'plugins/<pluginSlug:[^/]+>/docs/search-index.json')],
+    ]);
+    $matchesRoute = new ReflectionMethod(ilResolver(), '_matchesRoute');
+    $site = Craft::$app->getSites()->getSiteById(ilSiteId());
+
+    expect($matchesRoute->invoke(ilResolver(), 'plugins/link-audit/docs/search-index.json', $site))->toBeTrue()
+        ->and($matchesRoute->invoke(ilResolver(), 'plugins/a/b/docs/search-index.json', $site))->toBeFalse();
+});
+
+it('treats a route pattern that does not compile as no match rather than throwing', function() {
+    // Yii's error handler turns a preg_match warning into an ErrorException,
+    // which would end the whole check batch the link was resolved in. PHPUnit's
+    // handler only records a warning, so Yii's behaviour is installed here.
+    $memo = new ReflectionProperty(ilResolver(), '_routePatterns');
+    $memo->setValue(ilResolver(), [ilSiteId() => ['#^plugins/(?:[#]+)$#u']]);
+    $matchesRoute = new ReflectionMethod(ilResolver(), '_matchesRoute');
+    $site = Craft::$app->getSites()->getSiteById(ilSiteId());
+
+    set_error_handler(static function(int $severity, string $message, string $file, int $line): bool {
+        throw new ErrorException($message, 0, $severity, $file, $line);
+    });
+
+    try {
+        $matched = $matchesRoute->invoke(ilResolver(), 'plugins/anything', $site);
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($matched)->toBeFalse();
+});
+
 it('records an internal link as ignored when internal checking is off', function() {
     LinkAudit::getInstance()->getSettings()->checkInternalLinks = false;
 

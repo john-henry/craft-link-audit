@@ -353,6 +353,12 @@ class SettingsModel extends Model
      */
     public int $notifyBrokenThreshold = 1;
 
+    /**
+     * @var bool Whether a summary of the week goes out to every channel that has
+     * somewhere to send, whether or not the per-scan messages are on.
+     */
+    public bool $notifyDigestEnabled = false;
+
     // Schedule
     // -------------------------------------------------------------------------
 
@@ -405,7 +411,8 @@ class SettingsModel extends Model
             'maxPagesToCrawl' => 'Maximum Pages Per Crawl',
             'maxRedirects' => 'Maximum Redirects',
             'minHostDelayMs' => 'Minimum Delay Per Host (ms)',
-            'notifyBrokenThreshold' => 'Notify From (broken links)',
+            'notifyBrokenThreshold' => 'Send Once Broken Links Reach',
+            'notifyDigestEnabled' => 'Weekly Summary',
             'notifyEmailEnabled' => 'Email Notifications',
             'notifyEmailRecipients' => 'Email Recipients',
             'notifyOnNewBroken' => 'Only Count What This Scan Found',
@@ -645,6 +652,7 @@ class SettingsModel extends Model
                     'checkIframes',
                     'checkImages',
                     'checkInternalLinks',
+                    'notifyDigestEnabled',
                     'notifyEmailEnabled',
                     'notifyOnNewBroken',
                     'notifySlackEnabled',

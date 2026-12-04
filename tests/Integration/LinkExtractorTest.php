@@ -5,10 +5,12 @@
  */
 
 use craft\elements\Asset;
+use craft\elements\ContentBlock;
 use craft\elements\Entry;
 use craft\helpers\StringHelper;
 use johnhenry\linkaudit\enums\LinkKind;
 use johnhenry\linkaudit\enums\UrlStatus;
+use johnhenry\linkaudit\helpers\LinkFields;
 use johnhenry\linkaudit\LinkAudit;
 use johnhenry\linkaudit\models\ExtractedLink;
 use johnhenry\linkaudit\models\Verdict;
@@ -352,6 +354,38 @@ it('records a link inside a Matrix block against the block and its owner', funct
         ->and($links[0]->elementId)->not->toBe($entry->id)
         ->and($links[0]->ownerElementId)->toBe($entry->id)
         ->and($links[0]->elementType)->toBe(Entry::class);
+});
+
+// A Content Block field returns its one nested element, not a query, so it
+// needs its own branch in the extractor; a query-only walk skips it.
+it('records a link inside a Content Block against the block and its owner', function() {
+    $entry = laEntry();
+    $entry->setFieldValue('laContentBlock', [
+        'fields' => [
+            'laBody' => '<p><a href="https://example.com/in-a-content-block">Content block link</a></p>',
+        ],
+    ]);
+
+    expect(Craft::$app->getElements()->saveElement($entry))->toBeTrue();
+
+    $block = $entry->getFieldValue('laContentBlock');
+    $links = laExtract($entry);
+
+    expect($block)->toBeInstanceOf(ContentBlock::class)
+        ->and($links)->toHaveCount(1)
+        ->and($links[0]->url)->toBe('https://example.com/in-a-content-block')
+        ->and($links[0]->linkText)->toBe('Content block link')
+        ->and($links[0]->fieldHandle)->toBe('laBody')
+        ->and($links[0]->elementId)->toBe($block->id)
+        ->and($links[0]->ownerElementId)->toBe($entry->id)
+        ->and($links[0]->elementType)->toBe(ContentBlock::class);
+});
+
+it('counts a Content Block field as one that can hold links', function() {
+    $field = Craft::$app->getFields()->getFieldByHandle('laContentBlock');
+
+    expect($field)->not->toBeNull()
+        ->and(LinkFields::canHoldLinks($field))->toBeTrue();
 });
 
 it('keeps the owner\'s own links apart from its blocks\'', function() {

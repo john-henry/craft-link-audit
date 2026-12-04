@@ -1,22 +1,234 @@
-{% extends '_layouts/cp' %}
+{% extends 'link-audit/_layouts/links' %}
 
-{% set crumbs = [
-    { label: 'Link Audit'|t('link-audit'), url: cpUrl('link-audit') },
-    { label: title },
-] %}
+{% import '_includes/forms.twig' as forms %}
 
-{% if sites|length > 1 %}
-    {% set crumbs = [{
-        id: 'site-crumb',
-        icon: 'world',
-        label: site.name|t('site'),
-        menu: { items: siteMenuItems(sites, site), label: 'Select site'|t('app') },
-    }]|merge(crumbs) %}
-{% endif %}
+{% set activeFilters = [
+    filters.host,
+    filters.elementType,
+    filters.source,
+    filters.internal,
+    verdict == 'redirect' ? filters.permanent : null,
+    verdict == 'broken' ? filters.cause : null,
+]|filter(value => value is not null and value != '')|length %}
+
+{% block toolbar %}
+    {% if total %}
+        <div class="texticon search flex-grow" id="link-audit-search-wrap">
+            <span class="texticon-icon search icon" aria-hidden="true"></span>
+            <input type="search" id="link-audit-search" class="text fullwidth" autocomplete="off"
+                   placeholder="{{ 'Search these URLs'|t('link-audit') }}"
+                   aria-label="{{ 'Search these URLs'|t('link-audit') }}"
+                   value="{{ craft.app.request.getQueryParam('search') }}">
+        </div>
+
+        <button type="button" class="btn{% if activeFilters %} active{% endif %}" id="link-audit-filter-btn"
+                data-icon="filter" aria-haspopup="dialog" aria-expanded="false">
+            {{ 'Filter'|t('link-audit') }}
+            {% if activeFilters %}
+                <span class="badge link-audit-filter-count" aria-hidden="true">{{ activeFilters }}</span>
+                <span class="visually-hidden">{{ '{count, plural, =1{# filter applied} other{# filters applied}}'|t('link-audit', { count: activeFilters }) }}</span>
+            {% endif %}
+        </button>
+
+        <div id="link-audit-filters" class="hidden">
+            <div class="link-audit-filter-fields">
+                {% if verdict == 'broken' and causeOptions|length %}
+                    {{ forms.selectField({
+                        label: 'Why It Broke'|t('link-audit'),
+                        id: 'link-audit-filter-cause',
+                        name: 'cause',
+                        value: filters.cause,
+                        options: { '': 'Any cause'|t('link-audit') }|merge(causeOptions),
+                    }) }}
+                {% endif %}
+
+                {{ forms.selectField({
+                    label: 'Host'|t('link-audit'),
+                    id: 'link-audit-filter-host',
+                    name: 'host',
+                    value: filters.host,
+                    options: { '': 'Any host'|t('link-audit') }|merge(hostOptions),
+                }) }}
+
+                {{ forms.selectField({
+                    label: 'Found In'|t('link-audit'),
+                    id: 'link-audit-filter-element-type',
+                    name: 'elementType',
+                    value: filters.elementType,
+                    options: { '': 'Anything'|t('link-audit') }|merge(elementTypeOptions),
+                }) }}
+
+                {{ forms.selectField({
+                    label: 'Came From'|t('link-audit'),
+                    id: 'link-audit-filter-source',
+                    name: 'source',
+                    value: filters.source,
+                    options: { '': 'Anywhere'|t('link-audit') }|merge(sourceOptions),
+                }) }}
+
+                {{ forms.selectField({
+                    label: 'Points At'|t('link-audit'),
+                    id: 'link-audit-filter-internal',
+                    name: 'internal',
+                    value: filters.internal,
+                    options: {
+                        '': 'Anywhere'|t('link-audit'),
+                        '1': 'Your own sites'|t('link-audit'),
+                        '0': 'Other websites'|t('link-audit'),
+                    },
+                }) }}
+
+                {% if verdict == 'redirect' %}
+                    {{ forms.selectField({
+                        label: 'Kind'|t('link-audit'),
+                        id: 'link-audit-filter-permanent',
+                        name: 'permanent',
+                        value: filters.permanent,
+                        options: {
+                            '': 'Permanent and temporary'|t('link-audit'),
+                            '1': 'Permanent only'|t('link-audit'),
+                            '0': 'Temporary only'|t('link-audit'),
+                        },
+                    }) }}
+                {% endif %}
+            </div>
+
+            <div class="hud-footer flex flex-justify">
+                {% if activeFilters %}
+                    <a href="{{ cpUrl('link-audit/links/' ~ list, { site: siteHandle, search: craft.app.request.getQueryParam('search') }|filter(value => value is not null and value != '')) }}" id="link-audit-clear-filters">{{ 'Clear filters'|t('link-audit') }}</a>
+                {% else %}
+                    <span></span>
+                {% endif %}
+                <button type="submit" class="btn">{{ 'Apply'|t('link-audit') }}</button>
+            </div>
+        </div>
+
+        {% css %}
+        #link-audit-filter-btn .link-audit-filter-count { margin-inline-start: var(--xs); }
+        .link-audit-filter-hud .link-audit-filter-fields { display: grid; gap: var(--m); min-width: 260px; }
+        .link-audit-filter-hud .link-audit-filter-fields .field { margin: 0; }
+        .link-audit-filter-hud .link-audit-filter-fields .select,
+        .link-audit-filter-hud .link-audit-filter-fields select { width: 100%; }
+        {% endcss %}
+
+        {% js %}
+        (function() {
+            'use strict';
+
+            var button = document.getElementById('link-audit-filter-btn');
+            var holder = document.getElementById('link-audit-filters');
+            var hud = null;
+
+            // The filters are a GET query on this page, so applying them is a
+            // navigation. Empty selects are left off, which is what clearing a
+            // filter means; the site handle and any search typed in the header
+            // stay, so the page keeps both.
+            function apply() {
+                var params = new URLSearchParams();
+                var search = document.getElementById('link-audit-search');
+
+                params.set('site', '{{ siteHandle|e('js') }}');
+
+                if (search !== null && search.value.trim() !== '') {
+                    params.set('search', search.value.trim());
+                }
+
+                holder.querySelectorAll('select[name]').forEach(function(select) {
+                    if (select.value !== '') {
+                        params.set(select.name, select.value);
+                    }
+                });
+
+                window.location.search = params.toString();
+            }
+
+            // The link's own href carries the search the page loaded with; a
+            // search typed since then lives only in the field.
+            holder.addEventListener('click', function(event) {
+                var clear = event.target.closest('#link-audit-clear-filters');
+                var search = document.getElementById('link-audit-search');
+
+                if (!clear || search === null) {
+                    return;
+                }
+
+                event.preventDefault();
+
+                var url = new URL(clear.href, window.location.href);
+                var term = search.value.trim();
+
+                if (term === '') {
+                    url.searchParams.delete('search');
+                } else {
+                    url.searchParams.set('search', term);
+                }
+
+                window.location.href = url.toString();
+            });
+
+            button.addEventListener('click', function() {
+                if (hud) {
+                    hud.show();
+
+                    return;
+                }
+
+                holder.classList.remove('hidden');
+
+                hud = new Garnish.HUD($(button), $(holder), {
+                    hudClass: 'hud link-audit-filter-hud',
+                    orientations: ['bottom', 'top'],
+                    // The HUD leaves focus where it was, so a keyboard user
+                    // would stay behind the dialog they just opened.
+                    onShow: function() {
+                        button.setAttribute('aria-expanded', 'true');
+                        holder.querySelector('select').focus();
+                    },
+                    onHide: function() {
+                        button.setAttribute('aria-expanded', 'false');
+                    },
+                    onSubmit: apply,
+                });
+
+                // Garnish gives the HUD no role, so the button's dialog popup would open
+                // into an unnamed group of selects.
+                hud.$hud.attr({
+                    role: 'dialog',
+                    'aria-label': {{ 'Filter'|t('link-audit')|json_encode|raw }},
+                });
+
+                button.setAttribute('aria-expanded', 'true');
+                holder.querySelector('select').focus();
+            });
+        })();
+        {% endjs %}
+    {% endif %}
+{% endblock %}
+
+{% block actionButton %}
+    {% if total %}
+        {% set exportParams = {
+            verdict: verdict,
+            siteId: siteId,
+            host: filters.host,
+            elementType: filters.elementType,
+            source: filters.source,
+            permanent: filters.permanent,
+            cause: filters.cause,
+            internal: filters.internal,
+        }|filter(value => value is not null and value != '') %}
+
+        <a class="btn" data-icon="download" id="link-audit-export"
+           href="{{ actionUrl('link-audit/export/csv', exportParams) }}">
+            {{ 'Download CSV'|t('link-audit') }}
+        </a>
+    {% endif %}
+{% endblock %}
 
 {% block content %}
     <p class="light">
         {{ blurb }}
+        <span class="info">{{ blurbInfo }}</span>
     </p>
 
     {% include 'link-audit/_includes/url-table' with {
@@ -24,9 +236,6 @@
         siteId: siteId,
         siteHandle: siteHandle,
         filters: filters,
-        hostOptions: hostOptions,
-        elementTypeOptions: elementTypeOptions,
-        sourceOptions: sourceOptions,
         perPage: perPage,
         total: total,
         canRecheck: canRecheck,

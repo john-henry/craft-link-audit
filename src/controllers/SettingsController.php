@@ -263,6 +263,7 @@ class SettingsController extends BaseController
             'notifyBrokenThreshold',
             $settings->notifyBrokenThreshold,
         );
+        $settings->notifyDigestEnabled = $this->_bool('notifyDigestEnabled', $settings->notifyDigestEnabled);
 
         return $this->_finishSave($settings, 'notifications');
     }
@@ -573,6 +574,7 @@ class SettingsController extends BaseController
 
         if ($tab === 'scanning') {
             $variables['elementTypeOptions'] = ScannableElementTypes::all();
+            $variables['elementTypeDefaults'] = ScannableElementTypes::native();
             $variables['linkFieldOptions'] = LinkFields::options();
             $variables['scannedElementTypes'] = $settings->resolvedScannedElementTypes();
         }

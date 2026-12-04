@@ -9,11 +9,15 @@ namespace johnhenry\linkaudit\services;
 use Craft;
 use craft\base\ElementInterface;
 use craft\db\Query;
+use craft\db\Table;
+use craft\elements\ContentBlock;
 use craft\elements\Entry;
 use craft\elements\User;
 use craft\helpers\DateTimeHelper;
 use craft\helpers\Db;
+use craft\models\Site;
 use DateTimeInterface;
+use johnhenry\linkaudit\enums\BrokenCause;
 use johnhenry\linkaudit\enums\ScanMode;
 use johnhenry\linkaudit\enums\ScanStatus;
 use johnhenry\linkaudit\enums\UrlStatus;
@@ -26,6 +30,7 @@ use johnhenry\linkaudit\records\UrlRecord;
 use Throwable;
 use yii\base\Component;
 use yii\caching\TagDependency;
+use yii\db\Expression;
 
 /**
  * Everything the control panel reads.
@@ -416,6 +421,66 @@ class ReportService extends Component
     }
 
     /**
+     * How many broken URLs on a site fall under each cause.
+     *
+     * Read as one row per response code and reason pair, which is a handful of
+     * rows however big the site is, and sorted into causes here so the order
+     * {@see BrokenCause::forVerdict()} applies is the only one there is.
+     *
+     * @param int $siteId The site being read.
+     * @return array<string, int> Cause value to URL count, largest first, with
+     *                            empty causes left out.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function brokenCauses(int $siteId): array
+    {
+        $rows = (new Query())
+            ->select(['httpStatus' => 'u.httpStatus', 'reason' => 'u.reason', 'total' => 'COUNT(*)'])
+            ->from(['u' => UrlRecord::tableName()])
+            ->where(['u.status' => UrlStatus::Broken->value])
+            ->andWhere(['exists', $this->_referencedOnSite($siteId)])
+            ->groupBy(['u.httpStatus', 'u.reason'])
+            ->all();
+
+        $totals = [];
+
+        foreach ($rows as $row) {
+            $cause = BrokenCause::forVerdict(
+                $row['httpStatus'] !== null ? (int)$row['httpStatus'] : null,
+                $row['reason'] !== null ? (string)$row['reason'] : null,
+            );
+            $totals[$cause->value] = ($totals[$cause->value] ?? 0) + (int)$row['total'];
+        }
+
+        arsort($totals);
+
+        return $totals;
+    }
+
+    /**
+     * The causes behind a site's broken URLs, for the filter menu.
+     *
+     * Labelled with their counts the same way {@see self::hostOptions()} is.
+     *
+     * @param int $siteId The site being read.
+     * @return array<string, string> Cause value to labelled cause, largest
+     *                               first.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function causeOptions(int $siteId): array
+    {
+        $options = [];
+
+        foreach ($this->brokenCauses($siteId) as $cause => $total) {
+            $options[$cause] = BrokenCause::from($cause)->label() . ' (' . $total . ')';
+        }
+
+        return $options;
+    }
+
+    /**
      * Throws away every stored verdict count.
      *
      * Called by the writes that can move one. While a batch holds invalidation
@@ -497,6 +562,24 @@ class ReportService extends Component
     }
 
     /**
+     * The sites the signed-in user may read a report for.
+     *
+     * A report is content, so the fence is the one Craft puts around content:
+     * the sites the user may edit. The view permission says whether somebody may
+     * read the reports at all, not which sites' content they are entitled to.
+     * The control panel and the MCP tools both read the reports, so both ask
+     * here.
+     *
+     * @return Site[] The sites, empty when the user may edit none.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function readableSites(): array
+    {
+        return array_values(Craft::$app->getSites()->getEditableSites());
+    }
+
+    /**
      * How many places point at a URL.
      *
      * @param int $urlId The URL row.
@@ -511,6 +594,73 @@ class ReportService extends Component
             ->from([ReferenceRecord::tableName()])
             ->where(['urlId' => $urlId, 'siteId' => $siteIds])
             ->count();
+    }
+
+    /**
+     * How many places point at a URL on each of the given sites.
+     *
+     * @param int $urlId The URL row.
+     * @param int[] $siteIds The sites to count references on.
+     * @return array<int, int> Site id to count, with sites that have none left
+     *                         out.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function referenceCountsBySite(int $urlId, array $siteIds): array
+    {
+        $rows = (new Query())
+            ->select(['siteId', 'total' => 'COUNT(*)'])
+            ->from([ReferenceRecord::tableName()])
+            ->where(['urlId' => $urlId, 'siteId' => $siteIds])
+            ->groupBy(['siteId'])
+            ->all();
+
+        $counts = [];
+
+        foreach ($rows as $row) {
+            $counts[(int)$row['siteId']] = (int)$row['total'];
+        }
+
+        return $counts;
+    }
+
+    /**
+     * The URL rows among these ids that something on the given sites points at.
+     *
+     * The fence for a bulk action. An id posted for a URL only referenced on
+     * another site drops out here without a word, the same as an id that names
+     * nothing.
+     *
+     * @param int[] $urlIds The URL rows asked about.
+     * @param int[] $siteIds The sites the reader may see.
+     * @return array<int, array{id: int, urlHash: string, status: string}> The
+     *                                                                     rows.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function readableUrls(array $urlIds, array $siteIds): array
+    {
+        if ($urlIds === [] || $siteIds === []) {
+            return [];
+        }
+
+        $references = (new Query())
+            ->from(['r' => ReferenceRecord::tableName()])
+            ->where('[[r.urlId]] = [[u.id]]')
+            ->andWhere(['r.siteId' => $siteIds]);
+
+        $rows = (new Query())
+            ->select(['u.id', 'u.urlHash', 'u.status'])
+            ->from(['u' => UrlRecord::tableName()])
+            ->where(['u.id' => $urlIds])
+            ->andWhere(['exists', $references])
+            ->all();
+
+        return array_map(static fn(array $row): array => [
+            'id' => (int)$row['id'],
+            'urlHash' => (string)$row['urlHash'],
+            'status' => (string)$row['status'],
+        ], $rows);
     }
 
     /**
@@ -566,17 +716,29 @@ class ReportService extends Component
             $nested = $row['ownerElementId'] !== null
                 && (int)$row['ownerElementId'] !== (int)$row['elementId'];
 
-            // The block's own type name, so the screen can say which block on
-            // the page to open rather than only that there is one. Its entry
-            // type carries the name the author sees on the block's header.
+            // The block's own type name, icon and colour, so the screen can say
+            // which block on the page to open rather than only that there is
+            // one. Its entry type carries what the author sees on the block's
+            // header.
             $blockType = null;
+            $blockIcon = null;
+            $blockColor = null;
 
             if ($nested && $fieldElement instanceof Entry) {
                 try {
-                    $blockType = $fieldElement->getType()->name;
+                    $type = $fieldElement->getType();
+                    $blockType = $type->name;
+                    $blockIcon = $type->getIcon();
+                    $blockColor = $type->getColor()?->value;
                 } catch (Throwable) {
                     // A block whose type is gone still names its page and field.
                 }
+            }
+
+            // A Content Block has no entry type of its own: the field holding it
+            // is the name an author sees around it.
+            if ($nested && class_exists(ContentBlock::class) && $fieldElement instanceof ContentBlock) {
+                $blockType = $fieldElement->getField()->name;
             }
 
             // A page this user can't open is said to exist and nothing more: its
@@ -591,6 +753,8 @@ class ReportService extends Component
                     'fieldHandle' => null,
                     'fieldName' => null,
                     'blockType' => null,
+                    'blockIcon' => null,
+                    'blockColor' => null,
                     'linkText' => null,
                     'nested' => false,
                     'rawHref' => null,
@@ -609,6 +773,8 @@ class ReportService extends Component
                 'fieldHandle' => $row['fieldHandle'] !== null ? (string)$row['fieldHandle'] : null,
                 'fieldName' => $this->fieldName($row, $fieldElement),
                 'blockType' => $blockType,
+                'blockIcon' => $blockIcon,
+                'blockColor' => $blockColor,
                 'linkText' => $row['linkText'] !== null ? (string)$row['linkText'] : null,
                 'nested' => $nested,
                 'rawHref' => $row['rawHref'] !== null ? (string)$row['rawHref'] : null,
@@ -796,7 +962,7 @@ class ReportService extends Component
      *
      * @param int $siteId The site being read.
      * @param int $limit How many URLs to return.
-     * @return array<int, array{url: string, urlHash: string, label: string, places: int}>
+     * @return array<int, array{url: string, urlHash: string, label: string, places: int, pages: int}>
      * @author John Henry Donovan <info@johnhenry.ie>
      * @since 1.0.0
      */
@@ -807,6 +973,7 @@ class ReportService extends Component
                 'url' => 'u.url',
                 'urlHash' => 'u.urlHash',
                 'places' => 'COUNT(r.id)',
+                'pages' => 'COUNT(DISTINCT COALESCE([[r.ownerElementId]], [[r.elementId]]))',
             ])
             ->from(['u' => UrlRecord::tableName()])
             ->innerJoin(['r' => ReferenceRecord::tableName()], '[[r.urlId]] = [[u.id]]')
@@ -822,6 +989,7 @@ class ReportService extends Component
                 'urlHash' => (string)$row['urlHash'],
                 'label' => $this->urlLabel((string)$row['url'], $siteId),
                 'places' => (int)$row['places'],
+                'pages' => (int)$row['pages'],
             ],
             $rows,
         );
@@ -870,11 +1038,10 @@ class ReportService extends Component
         $fieldHandle = $row['fieldHandle'] !== null ? (string)$row['fieldHandle'] : null;
 
         if ($nested) {
-            $blockId = $refElementId;
-            $nestedElement = Craft::$app->getElements()->getElementById($refElementId, null, $siteId);
-            $fieldHandle = $nestedElement instanceof Entry && $nestedElement->fieldId !== null
-                ? Craft::$app->getFields()->getFieldById((int)$nestedElement->fieldId)?->handle
-                : null;
+            ['blockId' => $blockId, 'fieldHandle' => $fieldHandle] = $this->_nestedLocation(
+                Craft::$app->getElements()->getElementById($refElementId, null, $siteId),
+                $refElementId,
+            );
         }
 
         return [
@@ -1010,17 +1177,46 @@ class ReportService extends Component
             ];
 
             if ($refElementId !== $elementId) {
-                $nested = $elements->getElementById($refElementId, null, $siteId);
-                $location['blockId'] = $refElementId;
-                $location['fieldHandle'] = $nested instanceof Entry && $nested->fieldId !== null
-                    ? Craft::$app->getFields()->getFieldById((int)$nested->fieldId)?->handle
-                    : null;
+                $nestedLocation = $this->_nestedLocation(
+                    $elements->getElementById($refElementId, null, $siteId),
+                    $refElementId,
+                );
+                $location['blockId'] = $nestedLocation['blockId'];
+                $location['fieldHandle'] = $nestedLocation['fieldHandle'];
             }
 
             $locations[$urlId] = $location;
         }
 
         return $locations;
+    }
+
+    /**
+     * Where a link held by a nested element sits on its owner's edit screen.
+     *
+     * A Matrix entry is drawn as a block of its own, found by its id, with the
+     * Matrix field's handle to fall back on. A Content Block is drawn inline in
+     * its field with no block around it, so the field is the only target.
+     *
+     * @param ElementInterface|null $nested The nested element, if it still exists.
+     * @param int $nestedId Its id.
+     * @return array{blockId: int|null, fieldHandle: string|null} The block to
+     *         look for and the field to fall back on.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    private function _nestedLocation(?ElementInterface $nested, int $nestedId): array
+    {
+        if (class_exists(ContentBlock::class) && $nested instanceof ContentBlock) {
+            return ['blockId' => null, 'fieldHandle' => $nested->getField()->handle];
+        }
+
+        return [
+            'blockId' => $nestedId,
+            'fieldHandle' => $nested instanceof Entry && $nested->fieldId !== null
+                ? Craft::$app->getFields()->getFieldById((int)$nested->fieldId)?->handle
+                : null,
+        ];
     }
 
     /**
@@ -1086,6 +1282,12 @@ class ReportService extends Component
         $nested = $row['ownerElementId'] !== null
             && (int)$row['ownerElementId'] !== (int)$row['elementId'];
 
+        // A Content Block is drawn inside its field on the page rather than as a
+        // block of its own, so the field around it is where to land.
+        if ($nested && class_exists(ContentBlock::class) && $fieldElement instanceof ContentBlock) {
+            return $editUrl . '#la-field-' . $fieldElement->getField()->handle;
+        }
+
         if ($nested) {
             $matrixHandle = $fieldElement instanceof Entry && $fieldElement->fieldId !== null
                 ? Craft::$app->getFields()->getFieldById((int)$fieldElement->fieldId)?->handle
@@ -1144,7 +1346,7 @@ class ReportService extends Component
      *
      * @param int $siteId The site being read.
      * @param int $limit How many pages to return.
-     * @return array<int, array{element: ElementInterface|null, elementId: int, total: int}>
+     * @return array<int, array{element: ElementInterface|null, hidden: bool, elementId: int, total: int}>
      *         The pages, worst first.
      * @author John Henry Donovan <info@johnhenry.ie>
      * @since 1.0.0
@@ -1184,6 +1386,128 @@ class ReportService extends Component
     }
 
     /**
+     * How many pages on a site carry at least one broken link.
+     *
+     * Counted by the owning page, the same way {@see self::topPages()} groups,
+     * so a page with broken links in three Matrix blocks counts once.
+     *
+     * @param int $siteId The site being read.
+     * @return int The count.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function brokenPageCount(int $siteId): int
+    {
+        return (int)(new Query())
+            ->from(['r' => ReferenceRecord::tableName()])
+            ->innerJoin(['u' => UrlRecord::tableName()], '[[u.id]] = [[r.urlId]]')
+            ->where(['r.siteId' => $siteId, 'u.status' => UrlStatus::Broken->value])
+            ->count('DISTINCT COALESCE([[r.ownerElementId]], [[r.elementId]])');
+    }
+
+    /**
+     * The pages to fix first on a site, each with the first of its broken links.
+     *
+     * The Overview's fix list. An editor fixes a page, not an address, so the
+     * list is the pages with the most broken links, each naming a few of them.
+     * A page the reader can't view, or one that no longer exists, keeps its
+     * place and count but names no links.
+     *
+     * @param int $siteId The site being read.
+     * @param int $limit How many pages to return.
+     * @param int $linksPerPage How many broken links to name on each page.
+     * @return array<int, array{element: ElementInterface|null, hidden: bool, elementId: int, total: int, links: array<int, array<string, mixed>>}>
+     *         The pages, worst first.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function pagesToFix(int $siteId, int $limit = 5, int $linksPerPage = 3): array
+    {
+        $pages = [];
+
+        foreach ($this->topPages($siteId, $limit) as $page) {
+            $page['links'] = $page['element'] !== null
+                ? $this->elementSummary($page['elementId'], $siteId, $linksPerPage)['brokenUrls']
+                : [];
+            $pages[] = $page;
+        }
+
+        return $pages;
+    }
+
+    /**
+     * The first few pages carrying each of a set of URLs on one site, and how
+     * many pages carry each in all.
+     *
+     * For the list screens, which name the pages next to each address so the
+     * reader can go straight to one without opening the address first. A link
+     * inside a nested entry is credited to the page that owns it, since that is
+     * what an author opens to fix it. A page the reader can't view is counted
+     * but not named.
+     *
+     * @param int[] $urlIds The URL rows on the current page of the list.
+     * @param int $siteId The site being read.
+     * @param User|null $user The reader, or null to skip the view check.
+     * @param int $perUrl How many pages to name per URL.
+     * @return array<int, array{pages: int, named: array<int, array{label: string, editUrl: string|null}>, hidden: int}>
+     *         Keyed by URL id.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function placeSamples(array $urlIds, int $siteId, ?User $user, int $perUrl = 2): array
+    {
+        if ($urlIds === []) {
+            return [];
+        }
+
+        $pairs = (new Query())
+            ->select(['urlId' => 'r.urlId', 'pageId' => 'COALESCE([[r.ownerElementId]], [[r.elementId]])'])
+            ->distinct()
+            ->from(['r' => ReferenceRecord::tableName()])
+            ->where(['r.siteId' => $siteId, 'r.urlId' => $urlIds]);
+
+        // Numbered per URL in the database, so an address in a site-wide footer
+        // returns two rows rather than one per page of the site.
+        $rows = (new Query())
+            ->select(['urlId', 'pageId', 'total'])
+            ->from([
+                'x' => (new Query())
+                    ->select([
+                        'urlId' => 'p.urlId',
+                        'pageId' => 'p.pageId',
+                        'rn' => new Expression('ROW_NUMBER() OVER (PARTITION BY [[p.urlId]] ORDER BY [[p.pageId]])'),
+                        'total' => new Expression('COUNT(*) OVER (PARTITION BY [[p.urlId]])'),
+                    ])
+                    ->from(['p' => $pairs]),
+            ])
+            ->where(['<=', 'rn', $perUrl])
+            ->orderBy(['urlId' => SORT_ASC, 'pageId' => SORT_ASC])
+            ->all();
+
+        $elements = $this->_elementsById(array_map('intval', array_column($rows, 'pageId')), $siteId);
+        $samples = [];
+
+        foreach ($rows as $row) {
+            $urlId = (int)$row['urlId'];
+            $samples[$urlId] ??= ['pages' => (int)$row['total'], 'named' => [], 'hidden' => 0];
+            $element = $elements[(int)$row['pageId']] ?? null;
+
+            if ($element === null || ($user !== null && !$element->canView($user))) {
+                $samples[$urlId]['hidden']++;
+
+                continue;
+            }
+
+            $samples[$urlId]['named'][] = [
+                'label' => $element->getUiLabel(),
+                'editUrl' => $element->getCpEditUrl(),
+            ];
+        }
+
+        return $samples;
+    }
+
+    /**
      * One URL row, by the hash the control panel addresses it with.
      *
      * The hash rather than the id, because the id is a per install auto
@@ -1218,7 +1542,7 @@ class ReportService extends Component
      * @param UrlStatus $status The verdict to count.
      * @param int $siteId The site being read.
      * @param array<string, mixed> $filters Any of `host`, `elementType`,
-     *                                      `source`, `permanent`, `internal` and `search`.
+     *                                      `source`, `permanent`, `cause`, `internal` and `search`.
      * @return int The count.
      * @author John Henry Donovan <info@johnhenry.ie>
      * @since 1.0.0
@@ -1243,7 +1567,7 @@ class ReportService extends Component
      * @param UrlStatus $status The verdict to list.
      * @param int $siteId The site being read.
      * @param array<string, mixed> $filters Any of `host`, `elementType`,
-     *                                      `source`, `permanent`, `internal` and `search`.
+     *                                      `source`, `permanent`, `cause`, `internal` and `search`.
      * @param int $page The page number, from one.
      * @param int $perPage How many rows a page holds.
      * @param string $sort One of `url`, `host`, `httpStatus`, `lastChecked` or
@@ -1386,6 +1710,53 @@ class ReportService extends Component
     // =========================================================================
 
     /**
+     * Loads elements of any type by id, one query per type.
+     *
+     * Disabled elements are included: a link on a disabled page still needs
+     * fixing before the page goes live.
+     *
+     * @param int[] $ids The element ids.
+     * @param int $siteId The site to load them in.
+     * @return array<int, ElementInterface> Keyed by id.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    private function _elementsById(array $ids, int $siteId): array
+    {
+        $ids = array_values(array_unique($ids));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $types = (new Query())
+            ->select(['type', 'id'])
+            ->from([Table::ELEMENTS])
+            ->where(['id' => $ids])
+            ->all();
+
+        $byType = [];
+
+        foreach ($types as $row) {
+            $byType[(string)$row['type']][] = (int)$row['id'];
+        }
+
+        $elements = [];
+
+        foreach ($byType as $type => $typeIds) {
+            if (!is_subclass_of($type, ElementInterface::class)) {
+                continue;
+            }
+
+            foreach ($type::find()->id($typeIds)->siteId($siteId)->status(null)->all() as $element) {
+                $elements[(int)$element->id] = $element;
+            }
+        }
+
+        return $elements;
+    }
+
+    /**
      * The reference table condition for everything one element is answerable
      * for on one site.
      *
@@ -1482,6 +1853,12 @@ class ReportService extends Component
 
         if ($permanent !== '') {
             $query->andWhere(['u.redirectPermanent' => $permanent === '1']);
+        }
+
+        $cause = BrokenCause::tryFrom(trim((string)($filters['cause'] ?? '')));
+
+        if ($status === UrlStatus::Broken && $cause !== null) {
+            $query->andWhere($cause->condition('u'));
         }
 
         $internal = trim((string)($filters['internal'] ?? ''));

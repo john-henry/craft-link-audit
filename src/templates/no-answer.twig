@@ -1,6 +1,6 @@
 {% extends 'link-audit/_layouts/status-page' %}
 
 {% set title = 'No Answer'|t('link-audit') %}
-{% set selectedSubnavItem = 'no-answer' %}
-{% set blurb = 'These did not answer when they were asked: a server that was down or an address that would not resolve. They are tried again on their own, and one that keeps failing moves to Broken. Nothing to do here unless you already know a link is wrong.'|t('link-audit') %}
+{% set blurb = 'These did not answer when they were asked and will be tried again on their own. Nothing to do yet.'|t('link-audit') %}
+{% set blurbInfo = 'A server that was down, or an address that would not resolve. One that keeps failing moves to Broken.'|t('link-audit') %}
 {% set emptyMessage = 'Everything on this site answered when it was asked.'|t('link-audit') %}

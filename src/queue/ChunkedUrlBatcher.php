@@ -19,10 +19,9 @@ use Generator;
  * an array of up to {@see self::DEFAULT_CHUNK_SIZE} URL rows, so one call to
  * `processItem()` is one run of the request scheduler.
  *
- * The interesting part is the paging. The pending set shrinks as verdicts are
- * written, so offset paging would let unseen rows slide down into positions the
- * job has already passed, and they would never be checked: the classic moving
- * goalposts bug. So this pages on the id instead, asking each time for the next
+ * The pending set shrinks as verdicts are written, so offset paging would let
+ * unseen rows slide down into positions the job has already passed, and they
+ * would never be checked. So this pages on the id, asking each time for the next
  * rows above the highest id it has already handed out. Rows leaving the set
  * behind the cursor cannot affect what comes next, and a URL that was set aside
  * rather than judged, a 429 for instance, keeps its pending status but sits

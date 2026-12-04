@@ -269,6 +269,32 @@ describe('Who may be on the screen', function() {
             ->assertSee('Concurrent Requests');
     });
 
+    it('puts the element types nobody links from behind a disclosure', function() {
+        $html = $this->get('admin/link-audit/settings/scanning')
+            ->assertOk()
+            ->content;
+
+        $summary = strpos($html, 'Other element types');
+        $entry = strpos($html, 'value="' . htmlspecialchars(craft\elements\Entry::class) . '"');
+        $user = strpos($html, 'value="' . htmlspecialchars(craft\elements\User::class) . '"');
+
+        expect($summary)->toBeInt()
+            ->and($entry)->toBeLessThan($summary)
+            ->and($user)->toBeGreaterThan($summary);
+    });
+
+    it('saves a type ticked from behind the disclosure', function() {
+        $this->post('actions/link-audit/settings/save-scanning', [
+            'settings' => [
+                'scannedElementTypes' => [craft\elements\Entry::class, craft\elements\User::class],
+            ],
+            'redirect' => settingsRedirect('scanning'),
+        ])->assertRedirect();
+
+        expect(settingsStored()['scannedElementTypes'])
+            ->toBe([craft\elements\Entry::class, craft\elements\User::class]);
+    });
+
     it('sends the bare settings URL to the first tab', function() {
         $this->get('admin/link-audit/settings')->assertRedirect();
     });
@@ -306,4 +332,17 @@ describe('Who may be on the screen', function() {
             'settings' => ['concurrency' => '50'],
         ]))->toThrow(ForbiddenHttpException::class);
     });
+});
+
+// Each tab's panel takes its id from the tab, and the control panel already
+// owns ids like `notifications` (the toast container, fixed to a corner). A
+// bare tab name as an id pulls the whole tab into Craft's styles for it.
+describe('The tab panels', function() {
+    it('gives every tab panel an id Craft does not already use', function(string $tab) {
+        $this->get("admin/link-audit/settings/$tab")
+            ->assertOk()
+            ->assertSee('id="link-audit-' . $tab . '" role="tabpanel"', false)
+            ->assertSee('aria-controls="link-audit-' . $tab . '"', false)
+            ->assertDontSee('id="' . $tab . '" role="tabpanel"', false);
+    })->with(['scanning', 'http', 'caching', 'ignores', 'notifications', 'schedule']);
 });

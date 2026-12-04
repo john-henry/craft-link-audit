@@ -140,13 +140,10 @@ describe('the address check underneath it', function() {
 // ---------------------------------------------------------------------------
 // IPv4 addresses carried inside IPv6 ones
 //
-// Three different blocks put an IPv4 address inside an IPv6 one, and the guard
-// judged the outside. `::ffff:127.0.0.1` was unwrapped because the check looked
-// for that text; `::ffff:7f00:1`, which is the same address written the other
-// way, was not, and neither was NAT64 or 6to4. On a network carrying any of
-// those, the address reached is the one inside.
-//
-// The check reads the packed bytes now, so a spelling cannot get past it.
+// Three different blocks put an IPv4 address inside an IPv6 one, and on a
+// network carrying any of them the address reached is the one inside. The
+// check reads the packed bytes rather than the text, so `::ffff:7f00:1` is
+// judged the same as `::ffff:127.0.0.1`, and NAT64 and 6to4 are unwrapped too.
 // ---------------------------------------------------------------------------
 
 describe('an IPv4 address inside an IPv6 one', function() {

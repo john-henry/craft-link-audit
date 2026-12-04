@@ -7,7 +7,9 @@
 use craft\elements\Entry;
 use craft\helpers\Db;
 use craft\helpers\StringHelper;
+use johnhenry\linkaudit\enums\UrlStatus;
 use johnhenry\linkaudit\LinkAudit;
+use johnhenry\linkaudit\models\Verdict;
 use johnhenry\linkaudit\records\ReferenceRecord;
 use johnhenry\linkaudit\records\ScanRecord;
 use johnhenry\linkaudit\records\UrlRecord;
@@ -107,7 +109,8 @@ describe('UrlsController::actionDetail', function() {
             ->assertSee('#la-ref-', false)
             // Named by the block's own type, so the author knows which block
             // on the page to open.
-            ->assertSee('(in a ' . $block->getType()->name . ' block)');
+            ->assertSee('class="link-audit-block-type"', false)
+            ->assertSee($block->getType()->name . '</span> block)', false);
 
         // The location behind that fragment: the block, the Matrix field to
         // fall back to, and the raw href and text that pick the anchor out.
@@ -126,6 +129,41 @@ describe('UrlsController::actionDetail', function() {
             ->and($location['linkText'])->toBe('Block link');
     });
 
+    // A Content Block is drawn inline in its field with no block of its own,
+    // so the edit screen can only land on the field: the location carries no
+    // block id for it to look for and miss.
+    it('names a Content Block by its field and lands on that field', function() {
+        $entry = detailEntry();
+        $entry->setFieldValue('laContentBlock', [
+            'fields' => [
+                'laBody' => '<p><a href="https://example.com/in-a-content-block">Content block link</a></p>',
+            ],
+        ]);
+        Craft::$app->getElements()->saveElement($entry);
+
+        $siteId = (int)$entry->siteId;
+        LinkAudit::getInstance()->getScanService()->extractElement((int)$entry->id, Entry::class, $siteId);
+
+        $this->get(detailPath('https://example.com/in-a-content-block'))
+            ->assertOk()
+            ->assertSee('Content block link')
+            ->assertSee($entry->getCpEditUrl())
+            ->assertSee('LA Content Block</span> block)', false);
+
+        $referenceId = (int)(new craft\db\Query())
+            ->select(['r.id'])
+            ->from(['r' => johnhenry\linkaudit\records\ReferenceRecord::tableName()])
+            ->innerJoin(['u' => johnhenry\linkaudit\records\UrlRecord::tableName()], '[[u.id]] = [[r.urlId]]')
+            ->where(['u.urlHash' => sha1('https://example.com/in-a-content-block'), 'r.siteId' => $siteId])
+            ->scalar();
+        $location = LinkAudit::getInstance()->getReportService()->referenceLocation($referenceId);
+
+        expect($location)->not->toBeNull()
+            ->and($location['blockId'])->toBeNull()
+            ->and($location['fieldHandle'])->toBe('laContentBlock')
+            ->and($location['rawHref'])->toBe('https://example.com/in-a-content-block');
+    });
+
     it('shows the verdict it holds', function() {
         $entry = detailEntry();
         $entry->setFieldValue('laBody', '<p><a href="https://example.com/plain">Plain</a></p>');
@@ -138,6 +176,33 @@ describe('UrlsController::actionDetail', function() {
             ->assertOk()
             ->assertSee('Not checked yet')
             ->assertSee('https://example.com/plain');
+    });
+
+    it('says what to do, then where to do it, before the details', function() {
+        $entry = detailEntry();
+        $entry->setFieldValue('laBody', '<p><a href="https://example.com/next-step">Next step</a></p>');
+        Craft::$app->getElements()->saveElement($entry);
+
+        $scans = LinkAudit::getInstance()->getScanService();
+        $scans->extractElement((int)$entry->id, Entry::class, (int)$entry->siteId);
+
+        $store = LinkAudit::getInstance()->getUrlStore();
+        $store->recordVerdict(
+            $store->upsert('https://example.com/next-step', false),
+            new Verdict(status: UrlStatus::Broken, httpStatus: 404),
+        );
+
+        $html = $this->get(detailPath('https://example.com/next-step'))
+            ->assertOk()
+            ->content;
+
+        $nextStep = strpos($html, 'Change the link to where the page lives now');
+        $where = strpos($html, 'Where it appears');
+        $details = strpos($html, '>Details<');
+
+        expect($nextStep)->toBeInt()
+            ->and($where)->toBeGreaterThan($nextStep)
+            ->and($details)->toBeGreaterThan($where);
     });
 
     // What the checker stores is libcurl's own vocabulary, error number and
@@ -342,6 +407,70 @@ describe('UrlsController::actionDetail', function() {
         $message = is_array($flash) ? (string)$flash[0] : (string)$flash;
 
         expect($message)->toContain('will not be reported again');
+    });
+
+    // The places follow the site switcher. The verdict and an ignore are
+    // shared by every site, so the other sites are still named, with a link
+    // to each.
+    it('lists the selected site\'s places and names the other sites', function() {
+        $sites = Craft::$app->getSites()->getAllSites();
+
+        if (count($sites) < 2) {
+            test()->markTestSkipped('This install has one site.');
+        }
+
+        $primary = Craft::$app->getSites()->getPrimarySite();
+        $other = array_values(array_filter(
+            $sites,
+            static fn(craft\models\Site $site): bool => (int)$site->id !== (int)$primary->id,
+        ))[0];
+
+        $url = 'https://example.com/on-two-sites';
+        Db::insert(UrlRecord::tableName(), [
+            'urlHash' => sha1($url),
+            'url' => $url,
+            'host' => 'example.com',
+            'scheme' => 'https',
+            'isInternal' => false,
+            'status' => UrlStatus::Broken->value,
+            'httpStatus' => 404,
+            'dateFirstSeen' => Db::prepareDateForDb(new DateTime()),
+        ]);
+        $urlId = (int)Craft::$app->getDb()->getLastInsertID(UrlRecord::tableName());
+        $elementId = (int)UserFactory::factory()->create()->id;
+
+        foreach ([[$primary, 'Here on the primary'], [$other, 'Over on the other'], [$other, 'Twice over there']] as [$site, $text]) {
+            Db::insert(ReferenceRecord::tableName(), [
+                'urlId' => $urlId,
+                'elementId' => $elementId,
+                'elementType' => craft\elements\User::class,
+                'siteId' => $site->id,
+                'source' => 'field',
+                'linkText' => $text,
+            ]);
+        }
+
+        $this->get(detailPath($url) . '&site=' . $primary->handle)
+            ->assertOk()
+            ->assertSee('Here on the primary')
+            ->assertDontSee('Over on the other')
+            ->assertSee('data-other-sites="1"', false)
+            ->assertSee('site=' . $other->handle, false)
+            ->assertSee('2 places');
+
+        // Craft holds the requested site in a static for the life of the
+        // process, which in a real request is one page view.
+        $memo = new ReflectionProperty(craft\helpers\Cp::class, '_requestedSite');
+        $before = $memo->getValue();
+        $memo->setValue(null, null);
+
+        $this->get(detailPath($url) . '&site=' . $other->handle)
+            ->assertOk()
+            ->assertSee('Over on the other')
+            ->assertDontSee('Here on the primary')
+            ->assertSee('1 place');
+
+        $memo->setValue(null, $before);
     });
 
     it('names only that a page exists to somebody who may not view it', function() {

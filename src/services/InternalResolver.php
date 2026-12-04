@@ -483,8 +483,17 @@ class InternalResolver extends Component
         $subject = $uri === Element::HOMEPAGE_URI ? '' : $uri;
 
         foreach ($this->_routePatterns($site) as $pattern) {
-            if (preg_match($pattern, $subject) === 1) {
-                return true;
+            // A route whose parameter regex does not compile makes preg_match
+            // return false, so it simply does not match; the scoped error
+            // handler keeps the warning from becoming an exception.
+            set_error_handler(static fn(): bool => true);
+
+            try {
+                if (preg_match($pattern, $subject) === 1) {
+                    return true;
+                }
+            } finally {
+                restore_error_handler();
             }
         }
 
@@ -498,6 +507,10 @@ class InternalResolver extends Component
      * `{slug}` means here exactly what it means in `config/routes.php`. The
      * literal parts of the pattern are quoted and the `<name:regex>` parameters
      * become groups, which is the same shape Yii builds internally.
+     *
+     * The `#` delimiter is Yii's own, and parameter bodies go in verbatim as
+     * they do there, so `<slug:[^/]+>` needs no escaping. A `#` in a parameter
+     * body breaks Yii's rule the same way, and cannot appear in a URI path.
      *
      * @param string $pattern The route pattern.
      * @return string|null The regular expression, or null when the pattern is
@@ -537,10 +550,10 @@ class InternalResolver extends Component
                 continue;
             }
 
-            $regex .= preg_quote($part, '/');
+            $regex .= preg_quote($part, '#');
         }
 
-        return '/^' . $regex . '$/u';
+        return '#^' . $regex . '$#u';
     }
 
     /**

@@ -1,5 +1,3 @@
-{% import '_includes/forms.twig' as forms %}
-
 {% if total == 0 %}
     <div class="zilch">
         <p>{{ emptyMessage }}</p>
@@ -7,102 +5,35 @@
 {% else %}
     {% do view.registerAssetBundle('craft\\web\\assets\\admintable\\AdminTableAsset') %}
 
-    <form method="get" id="link-audit-filters" class="pane" style="margin-bottom:14px">
-        {{ forms.hidden({ name: 'site', value: siteHandle }) }}
-        <div class="flex" style="flex-wrap:wrap;align-items:flex-end;gap:14px">
-            {{ forms.selectField({
-                label: 'Host'|t('link-audit'),
-                name: 'host',
-                value: filters.host,
-                options: { '': 'Any host'|t('link-audit') }|merge(hostOptions),
-            }) }}
-
-            {{ forms.selectField({
-                label: 'Found In'|t('link-audit'),
-                name: 'elementType',
-                value: filters.elementType,
-                options: { '': 'Anything'|t('link-audit') }|merge(elementTypeOptions),
-            }) }}
-
-            {{ forms.selectField({
-                label: 'Came From'|t('link-audit'),
-                name: 'source',
-                value: filters.source,
-                options: { '': 'Anywhere'|t('link-audit') }|merge(sourceOptions),
-            }) }}
-
-            {{ forms.selectField({
-                label: 'Points At'|t('link-audit'),
-                name: 'internal',
-                value: filters.internal,
-                options: {
-                    '': 'Anywhere'|t('link-audit'),
-                    '1': 'Your own sites'|t('link-audit'),
-                    '0': 'Other websites'|t('link-audit'),
-                },
-            }) }}
-
-            {% if verdict == 'redirect' %}
-                {{ forms.selectField({
-                    label: 'Kind'|t('link-audit'),
-                    name: 'permanent',
-                    value: filters.permanent,
-                    options: {
-                        '': 'Permanent and temporary'|t('link-audit'),
-                        '1': 'Permanent only'|t('link-audit'),
-                        '0': 'Temporary only'|t('link-audit'),
-                    },
-                }) }}
-            {% endif %}
-
-            <div class="field link-audit-filter-apply">
-                <button type="submit" class="btn submit">{{ 'Apply'|t('link-audit') }}</button>
-            </div>
-
-            {% set exportParams = {
-                verdict: verdict,
-                siteId: siteId,
-                host: filters.host,
-                elementType: filters.elementType,
-                source: filters.source,
-                permanent: filters.permanent,
-                internal: filters.internal,
-            }|filter(value => value is not null and value != '') %}
-
-            <div class="field link-audit-filter-export">
-                <a class="btn" data-icon="download" id="link-audit-export"
-                   href="{{ actionUrl('link-audit/export/csv', exportParams) }}">
-                    {{ 'Download CSV'|t('link-audit') }}
-                </a>
-            </div>
-        </div>
-    </form>
-
+    {% include 'link-audit/_includes/code-badges' %}
     {% css %}
-    .link-audit-filter-export { margin-inline-start: auto; }
-    @media (max-width: 672px) {
-        #link-audit-filters .flex > .field { flex: 1 1 calc(50% - 14px); min-width: 0; }
-        #link-audit-filters .select, #link-audit-filters select { width: 100%; }
-        .link-audit-filter-apply, .link-audit-filter-export { flex: 1 1 100%; }
-        .link-audit-filter-apply .btn, .link-audit-filter-export .btn { width: 100%; justify-content: center; }
-        .link-audit-filter-export { margin-inline-start: 0; }
-        #link-audit-table-wrap .la-col-sm-hide { display: none; }
+    /* Measured on the table rather than the window: the lists sidebar and
+       Craft's own nav take most of a laptop screen between them. */
+    #link-audit-table-wrap { container-type: inline-size; }
+    @container (max-width: 860px) {
+        .la-col-sm-hide { display: none; }
     }
     #link-audit-table-wrap table.data tbody td { padding-block: var(--m); }
     #link-audit-table-wrap .link-audit-cell { display: flex; align-items: center; gap: var(--s); flex-wrap: wrap; }
-    .link-audit-code { display: inline-block; padding: 1px 7px; border-radius: var(--radius-md); font-size: 12px; font-weight: 600; }
+    #link-audit-table-wrap .link-audit-places { display: flex; flex-direction: column; gap: 2px; min-width: 10em; }
     .link-audit-code-pair { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-    .link-audit-code--2xx { background: var(--bg-success); color: var(--fg-success); }
-    .link-audit-code--3xx { background: var(--bg-notice); color: var(--fg-notice); }
-    .link-audit-code--4xx { background: var(--bg-error); color: var(--fg-error); }
-    .link-audit-code--5xx { background: var(--bg-warning); color: var(--fg-warning); }
     .link-audit-code-arrow { padding-inline: 4px; }
+    /* The admin table always renders its action menu as ul.padded, which
+       holds 32px open for a status dot these actions never have. */
+    .menu ul.padded li a.link-audit-bulk-action { padding-inline-start: 14px; }
     #link-audit-table-wrap .link-audit-cell .btn { flex: none; }
+    #link-audit-table-wrap .link-audit-cell--url { flex-wrap: nowrap; align-items: flex-start; }
+    #link-audit-table-wrap .link-audit-cell--url > a:first-child { flex: 0 1 auto; min-width: 0; }
     #link-audit-table-wrap .link-audit-cell > a:first-child,
     #link-audit-table-wrap .link-audit-cell > span[title] {
         min-width: 16ch;
         max-width: 100%;
         overflow-wrap: anywhere;
+    }
+    @container (max-width: 480px) {
+        #link-audit-table-wrap .link-audit-places { min-width: 0; }
+        #link-audit-table-wrap .link-audit-cell > a:first-child { min-width: 8ch; }
+        #link-audit-table-wrap .link-audit-cell--url { flex-wrap: wrap; }
     }
     {% endcss %}
 
@@ -133,6 +64,7 @@
             elementType: filters.elementType,
             source: filters.source,
             permanent: filters.permanent,
+            cause: filters.cause,
             internal: filters.internal,
         }|json_encode|raw }};
 
@@ -177,8 +109,10 @@
             // everything else labels itself with its own address. The hover
             // title says where the click goes, because a blue URL reads as
             // "visit this address" and the click does no such thing.
-            var html = '<span class="link-audit-cell">'
-                + '<a href="' + escAttr(value.detailUrl) + '" title="'
+            // The visible text is cut short, so the link is named with the
+            // whole thing for anybody not reading it off the screen.
+            var html = '<span class="link-audit-cell link-audit-cell--url">'
+                + '<a href="' + escAttr(value.detailUrl) + '" aria-label="' + escAttr(value.label || value.full) + '" title="'
                 + escAttr(value.full + '\n' + Craft.t('link-audit', 'Opens the report for this link, not the link itself.')) + '">'
                 + Craft.escapeHtml(truncate(value.label || value.full)) + '</a>';
 
@@ -223,6 +157,38 @@
             return value === null || value === undefined ? '' : Craft.escapeHtml(String(value));
         }
 
+        // Names the first pages carrying the address, so the reader can go
+        // straight to one to fix it. The rest are on the address's own page.
+        // Verbatim because the plural strings would otherwise open a Twig
+        // comment.
+        {% verbatim %}
+        function placesCell(value) {
+            if (!value) {
+                return '';
+            }
+
+            var html = '<span class="link-audit-places">'
+                + '<span>' + Craft.escapeHtml(Craft.t('link-audit', '{count, plural, one{# place} other{# places}}', { count: value.count })) + '</span>';
+            var names = value.named.map(function(page) {
+                var label = Craft.escapeHtml(page.label);
+
+                return page.editUrl ? '<a href="' + escAttr(page.editUrl) + '">' + label + '</a>' : label;
+            });
+
+            if (value.more > 0) {
+                names.push('<a href="' + escAttr(value.detailUrl) + '">'
+                    + Craft.escapeHtml(Craft.t('link-audit', '{count, plural, one{# more page} other{# more pages}}', { count: value.more }))
+                    + '</a>');
+            }
+
+            if (names.length) {
+                html += '<span class="light">' + names.join(', ') + '</span>';
+            }
+
+            return html + '</span>';
+        }
+        {% endverbatim %}
+
         function codeCell(value) {
             if (!value || !value.status) {
                 return '';
@@ -235,7 +201,7 @@
             // The pair is one fact. Wrapped apart it reads as two codes.
             return '<span class="link-audit-code-pair">'
                 + codeBadge(value.redirectStatus, value.redirectTitle)
-                + '<span class="light link-audit-code-arrow">&rarr;</span>'
+                + '<span class="light link-audit-code-arrow" aria-hidden="true">&rarr;</span>'
                 + codeBadge(value.status, value.statusTitle)
                 + '</span>';
         }
@@ -262,34 +228,24 @@
                 + '<span class="light">(' + Craft.escapeHtml(label) + ')</span></span>';
         }
 
-        // The label goes in its own span and the spinner sits alongside it,
-        // which is the shape Craft's own submit buttons use: adding `loading`
-        // to the button hides the label and shows the spinner in its place.
-        function actionButton(action, hash, label) {
-            return '<button type="button" class="btn small" data-link-audit-action="' + action + '"'
-                + ' data-link-audit-hash="' + hash + '">'
-                + '<span class="label">' + Craft.escapeHtml(label) + '</span>'
-                + '<div class="spinner spinner-absolute"></div>'
-                + '</button>';
-        }
-
+        // One menu button per row, the way Craft's own element indexes do it.
+        // The menu itself is built on first use: Garnish moves a disclosure
+        // menu into the body, so menus drawn with each row would be left
+        // behind every time the table redraws.
         function actionsCell(value) {
             if (!value) {
                 return '';
             }
 
-            var hash = Craft.escapeHtml(value.hash);
-            var html = '<span class="link-audit-cell">';
+            var name = escAttr(Craft.t('link-audit', 'Actions for {url}', { url: value.label }));
 
-            if (value.recheck) {
-                html += actionButton('recheck', hash, Craft.t('link-audit', 'Check again'));
-            }
-
-            if (value.ignore) {
-                html += actionButton('ignore', hash, Craft.t('link-audit', 'Ignore'));
-            }
-
-            return html + '</span>';
+            return '<button type="button" class="btn menubtn" data-icon="settings"'
+                + ' data-link-audit-menu="' + escAttr(value.hash) + '"'
+                + ' data-link-audit-recheck="' + (value.recheck ? '1' : '') + '"'
+                + ' data-link-audit-ignore="' + (value.ignore ? '1' : '') + '"'
+                + ' aria-label="' + name + '" title="' + name + '" aria-expanded="false">'
+                + '<div class="spinner spinner-absolute"></div>'
+                + '</button>';
         }
 
         // No Verdict column: each of these screens holds exactly one verdict,
@@ -325,10 +281,8 @@
             {
                 name: 'refs',
                 title: Craft.t('link-audit', 'Places'),
-                callback: textCell,
+                callback: placesCell,
                 sortField: true,
-                titleClass: 'rightalign',
-                dataClass: 'rightalign',
             },
             {
                 name: 'checked',
@@ -341,23 +295,46 @@
         );
 
         if (canAct) {
-            columns.push({ name: 'actions', title: Craft.t('link-audit', 'Do something'), callback: actionsCell });
+            columns.push({ name: 'actions', title: Craft.t('link-audit', 'Actions'), callback: actionsCell });
         }
 
         // A filtered page that comes back empty is not the same story as a
         // site with nothing to report, and saying "nothing broken" while two
         // broken links sit outside the filter is a lie the reader acts on.
-        var filtered = ['host', 'elementType', 'source', 'permanent', 'internal'].some(function(key) {
+        var filtered = ['host', 'elementType', 'source', 'permanent', 'cause', 'internal'].some(function(key) {
             return params[key] !== '' && params[key] !== null && params[key] !== undefined;
         });
+
+        // The bulk actions post a plain form back to this page, so the
+        // controller's flash message is what the reader sees afterwards rather
+        // than the table's own generic notice. They go in the table footer,
+        // where the table shows them as a menu once a row is ticked.
+        var bulkActions = [];
+
+        if ({{ canRecheck ? 'true' : 'false' }}) {
+            bulkActions.push({
+                label: Craft.t('link-audit', 'Check again'),
+                action: 'link-audit/url-actions/recheck-selected',
+                class: { 'link-audit-bulk-action': true },
+            });
+        }
+
+        if ({{ canIgnore ? 'true' : 'false' }}) {
+            bulkActions.push({
+                label: Craft.t('link-audit', 'Ignore'),
+                action: 'link-audit/url-actions/ignore-selected',
+                class: { 'link-audit-bulk-action': true },
+            });
+        }
 
         var table = new Craft.VueAdminTable({
             columns: columns,
             container: '#link-audit-table',
-            checkboxes: false,
+            checkboxes: bulkActions.length > 0,
+            footerActions: bulkActions,
             padded: true,
-            search: true,
-            searchPlaceholder: Craft.t('link-audit', 'Search these URLs'),
+            // The search field is in the page header instead, beside Filter.
+            search: false,
             perPage: {{ perPage }},
             emptyMessage: filtered
                 ? Craft.t('link-audit', 'Nothing matches those filters. Loosen them and the rest comes back.')
@@ -365,49 +342,136 @@
             tableDataEndpoint: 'link-audit/urls/table?' + query,
         });
 
+        // Craft's admin table draws its select-all box, the checkbox column's
+        // header and the bulk actions button with no accessible name, and each
+        // row's tick box as a bare div that only answers a click. Vue redraws
+        // them on paging and selection, so the names, roles and states are put
+        // back whenever the table changes.
+        function nameTableControls() {
+            container.querySelectorAll('.selectallcontainer:not([aria-label])').forEach(function(el) {
+                el.setAttribute('aria-label', Craft.t('link-audit', 'Select all'));
+            });
+
+            container.querySelectorAll('[role="combobox"]:not([aria-label])').forEach(function(el) {
+                el.setAttribute('aria-label', Craft.t('link-audit', 'Actions'));
+            });
+
+            container.querySelectorAll('.vuetable-th-slot-checkbox').forEach(function(el) {
+                if (el.textContent.trim() !== '') {
+                    return;
+                }
+
+                var name = document.createElement('span');
+                name.className = 'visually-hidden';
+                name.textContent = Craft.t('link-audit', 'Select');
+                el.appendChild(name);
+            });
+
+            container.querySelectorAll('tbody .checkbox').forEach(function(el) {
+                if (!el.hasAttribute('role')) {
+                    var link = el.closest('tr').querySelector('a');
+
+                    el.setAttribute('role', 'checkbox');
+                    el.setAttribute('tabindex', '0');
+                    el.setAttribute('aria-label', Craft.t('link-audit', 'Select {url}', {
+                        url: link !== null ? link.textContent.trim() : '',
+                    }));
+                    el.addEventListener('keydown', function(event) {
+                        if (event.key === ' ' || event.key === 'Enter') {
+                            event.preventDefault();
+                            el.click();
+                        }
+                    });
+                }
+
+                var checked = el.classList.contains('checked') ? 'true' : 'false';
+
+                if (el.getAttribute('aria-checked') !== checked) {
+                    el.setAttribute('aria-checked', checked);
+                }
+            });
+        }
+
+        new MutationObserver(nameTableControls).observe(container, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class'],
+        });
+        nameTableControls();
+
+        var searchField = document.getElementById('link-audit-search');
         var exportLink = document.getElementById('link-audit-export');
         var exportHref = exportLink !== null ? exportLink.getAttribute('href') : '';
-        var searchTimer = null;
 
-        // The search box belongs to the table component rather than to the
-        // filter bar, so it never reaches the page's own URL and the server has
-        // nothing to build the Download CSV link with. The link is rewritten
-        // here instead, as the box is typed in and when it is cleared, so
-        // pressing Download hands the reader the rows in front of them rather
-        // than the whole list again.
+        // The server builds the Download CSV link from the page's filters, and
+        // a search typed since the page loaded is not among them, so the link
+        // is rewritten as the field changes. Download then hands over the rows
+        // in front of the reader rather than the whole list again.
         function syncExportHref() {
             if (exportLink === null) {
                 return;
             }
 
-            var field = container.querySelector('.texticon.search input[type="text"]');
-            var term = field !== null ? field.value.trim() : '';
-            var separator = exportHref.indexOf('?') === -1 ? '?' : '&';
+            var term = searchField !== null ? searchField.value.trim() : '';
+            var base = exportHref.replace(/([?&])search=[^&]*(&|$)/, function(match, before, after) {
+                return after === '&' ? before : '';
+            });
+            var separator = base.indexOf('?') === -1 ? '?' : '&';
 
             exportLink.setAttribute(
                 'href',
-                term === '' ? exportHref : exportHref + separator + 'search=' + encodeURIComponent(term)
+                term === '' ? base : base + separator + 'search=' + encodeURIComponent(term)
             );
         }
 
-        container.addEventListener('input', function(event) {
-            if (!event.target.closest('.texticon.search')) {
-                return;
-            }
+        // The table's own search box is turned off and this field in the
+        // header drives the table instead, through the search term and handler
+        // on the component Craft exposes as $table. Those are the table's
+        // internals rather than its documented options, so when they are not
+        // there the field falls back to what the table does document: it reads
+        // ?search= from the address when it loads.
+        function liveSearch() {
+            var component = table.$table;
 
-            window.clearTimeout(searchTimer);
-            searchTimer = window.setTimeout(syncExportHref, 250);
-        });
+            return component && typeof component.handleSearch === 'function' && 'searchTerm' in component
+                ? component
+                : null;
+        }
 
-        // The clear button empties the box without anybody typing in it, and
-        // Vue redraws the field on its own tick, so the read waits a turn.
-        container.addEventListener('click', function(event) {
-            if (!event.target.closest('.clear-btn')) {
-                return;
-            }
+        if (searchField !== null) {
+            searchField.addEventListener('input', function() {
+                var component = liveSearch();
 
-            window.setTimeout(syncExportHref, 0);
-        });
+                if (component !== null) {
+                    component.searchTerm = searchField.value.trim();
+                    component.handleSearch();
+                }
+
+                syncExportHref();
+            });
+
+            searchField.addEventListener('keydown', function(event) {
+                if (event.key !== 'Enter' || liveSearch() !== null) {
+                    return;
+                }
+
+                event.preventDefault();
+
+                var url = new URL(window.location.href);
+                var term = searchField.value.trim();
+
+                if (term === '') {
+                    url.searchParams.delete('search');
+                } else {
+                    url.searchParams.set('search', term);
+                }
+
+                window.location.href = url.toString();
+            });
+
+            syncExportHref();
+        }
 
         container.addEventListener('click', function(event) {
             var button = event.target.closest('[data-link-audit-copy]');
@@ -455,19 +519,108 @@
             return Craft.t('link-audit', 'Checked: {verdict}.', { verdict: data.verdict.label });
         }
 
-        container.addEventListener('click', function(event) {
-            var button = event.target.closest('[data-link-audit-action]');
+        var menus = [];
+        var menuCount = 0;
 
-            if (!button || button.hasAttribute('disabled')) {
+        function menuItem(action, hash, label) {
+            var li = document.createElement('li');
+            var item = document.createElement('button');
+
+            item.type = 'button';
+            item.className = 'menu-item';
+            item.setAttribute('data-link-audit-action', action);
+            item.setAttribute('data-link-audit-hash', hash);
+            item.textContent = label;
+            li.appendChild(item);
+
+            return li;
+        }
+
+        function menuFor(trigger) {
+            if (trigger.linkAuditMenu) {
+                return trigger.linkAuditMenu;
+            }
+
+            // Paging, sorting and searching all redraw the rows, so the menus
+            // whose buttons have gone are cleared out before another is made.
+            menus = menus.filter(function(menu) {
+                if (document.body.contains(menu.$trigger[0])) {
+                    return true;
+                }
+
+                menu.$container.remove();
+                menu.destroy();
+
+                return false;
+            });
+
+            var hash = trigger.getAttribute('data-link-audit-menu');
+            var id = 'link-audit-actions-' + (++menuCount);
+            var menuEl = document.createElement('div');
+            var list = document.createElement('ul');
+
+            menuEl.id = id;
+            menuEl.className = 'menu menu--disclosure';
+
+            if (trigger.getAttribute('data-link-audit-recheck')) {
+                list.appendChild(menuItem('recheck', hash, Craft.t('link-audit', 'Check again')));
+            }
+
+            if (trigger.getAttribute('data-link-audit-ignore')) {
+                list.appendChild(menuItem('ignore', hash, Craft.t('link-audit', 'Ignore')));
+            }
+
+            menuEl.appendChild(list);
+            document.body.appendChild(menuEl);
+            trigger.setAttribute('aria-controls', id);
+
+            var menu = new Garnish.DisclosureMenu($(trigger));
+            trigger.linkAuditMenu = menu;
+            menus.push(menu);
+
+            return menu;
+        }
+
+        // Only the first press lands here. From then on Garnish owns the
+        // button and opens and closes the menu itself.
+        container.addEventListener('click', function(event) {
+            var trigger = event.target.closest('[data-link-audit-menu]');
+
+            if (!trigger || trigger.linkAuditMenu || trigger.hasAttribute('disabled')) {
+                return;
+            }
+
+            event.preventDefault();
+            menuFor(trigger).show();
+        });
+
+        // The menu lives in the body, outside the table's wrapper.
+        document.addEventListener('click', function(event) {
+            var item = event.target.closest('[data-link-audit-action]');
+
+            if (!item) {
                 return;
             }
 
             event.preventDefault();
 
-            var action = button.getAttribute('data-link-audit-action');
+            var action = item.getAttribute('data-link-audit-action');
+            var hash = item.getAttribute('data-link-audit-hash');
+            var button = container.querySelector('[data-link-audit-menu="' + CSS.escape(hash) + '"]');
+
+            // Hidden first, which hands focus back to the row's button rather
+            // than leaving it on an item about to disappear.
+            if (button && button.linkAuditMenu) {
+                button.linkAuditMenu.hide();
+            }
+
+            if (!button || button.hasAttribute('disabled')) {
+                return;
+            }
+
             var body = new FormData();
             body.append(window.Craft.csrfTokenName || window.csrfTokenName, window.Craft.csrfTokenValue || window.csrfTokenValue);
-            body.append('hash', button.getAttribute('data-link-audit-hash'));
+            body.append('hash', hash);
 
             setBusy(button, true);
 

@@ -135,10 +135,25 @@ describe('BrokenLinksWidget', function() {
         $html = widgetBody();
 
         expect($html)->toMatch('/-broken-count">2<\/span>/')
-            ->and($html)->toMatch('/-permanent-count">1<\/span>/')
+            ->and($html)->toContain('1 permanent redirect worth updating')
             ->and($html)->toMatch('/aria-labelledby="(\S+)-broken-count \1-broken-label"/')
-            ->and($html)->toContain('broken')
-            ->and($html)->toContain('Last scanned');
+            ->and($html)->toContain('broken links')
+            ->and($html)->toContain('Last scan ');
+    });
+
+    it('says so plainly when nothing is broken', function() {
+        $this->actingAs(UserFactory::factory()->admin(true)->create());
+
+        $siteId = (int)Craft::$app->getSites()->getPrimarySite()->id;
+
+        widgetUrl('https://example.com/widget-fine', UrlStatus::Ok, $siteId);
+        widgetScan();
+
+        $html = widgetBody();
+
+        expect($html)->toContain('No broken links')
+            ->and($html)->not->toContain('-broken-count')
+            ->and($html)->not->toContain('worth updating');
     });
 
     it('renders nothing for somebody who may not read the reports', function() {

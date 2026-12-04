@@ -11,6 +11,7 @@ use craft\helpers\Cp;
 use craft\models\Site;
 use craft\web\Controller;
 use johnhenry\linkaudit\LinkAudit;
+use johnhenry\linkaudit\services\ReportService;
 use yii\base\InvalidConfigException;
 use yii\web\ForbiddenHttpException;
 use yii\web\NotFoundHttpException;
@@ -45,7 +46,8 @@ abstract class BaseController extends Controller
      * for.
      *
      * Exactly the strings `Craft.t('link-audit', ...)` is called with in
-     * `index.twig` and `_includes/url-table.twig`, and it has to track them: a
+     * `index.twig`, `ignored.twig` and `_includes/url-table.twig`, and it has
+     * to track them: a
      * string added to a template and not added here can never be translated,
      * because `Craft.t()` only knows what the page was told about before it
      * rendered. One left here after its template stopped using it is a few bytes
@@ -55,13 +57,14 @@ abstract class BaseController extends Controller
      * against the templates and say when the two have drifted.
      */
     public const JS_TRANSLATIONS = [
+        'Actions',
+        'Actions for {url}',
         'Check again',
         'Checked: {verdict} ({code}).',
         'Checked: {verdict}.',
         'Code',
         'Copy the new address',
         'Copy this URL',
-        'Do something',
         'Goes To',
         'Host',
         'Ignore',
@@ -71,11 +74,16 @@ abstract class BaseController extends Controller
         'Opens the report for this link, not the link itself.',
         'Permanent',
         'Places',
-        'Search these URLs',
+        'Select',
+        'Select all',
+        'Select {url}',
         'Temporary',
         'That did not work. Try again.',
         'URL',
         'URL copied.',
+        '{count} selected',
+        '{count, plural, one{# more page} other{# more pages}}',
+        '{count, plural, one{# place} other{# places}}',
     ];
 
     /**
@@ -150,12 +158,8 @@ abstract class BaseController extends Controller
     }
 
     /**
-     * The sites this user may read a report for.
-     *
-     * A report is content, so the fence is the same one Craft puts around
-     * content: the sites the user may edit. `viewReports` says whether somebody
-     * may look at the reports at all, it does not say which sites' content they
-     * are entitled to see.
+     * The sites this user may read a report for, by the rule in
+     * {@see ReportService::readableSites()}.
      *
      * @return Site[] The sites.
      * @throws ForbiddenHttpException If the user may not edit any site, since a
@@ -166,7 +170,7 @@ abstract class BaseController extends Controller
      */
     protected function allowedSites(): array
     {
-        $sites = array_values(Craft::$app->getSites()->getEditableSites());
+        $sites = LinkAudit::$plugin->getReportService()->readableSites();
 
         if ($sites === []) {
             throw new ForbiddenHttpException('You are not allowed to read a report for any site.');
@@ -217,7 +221,7 @@ abstract class BaseController extends Controller
     {
         $filters = [];
 
-        foreach (['host', 'elementType', 'source', 'permanent', 'internal'] as $key) {
+        foreach (['host', 'elementType', 'source', 'permanent', 'cause', 'internal'] as $key) {
             $filters[$key] = trim((string)($this->request->getParam($key) ?? ''));
         }
 

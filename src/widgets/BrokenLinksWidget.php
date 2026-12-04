@@ -156,18 +156,25 @@ class BrokenLinksWidget extends Widget
             $reports = LinkAudit::$plugin->getReportService();
             $counts = $reports->verdictCountsForSites($siteIds);
             $latestScan = $reports->latestScan();
+            $broken = $counts['broken'] ?? 0;
+
+            // Pages are grouped and counted per site, so the list is only
+            // offered when the widget covers exactly one.
+            $pageSiteId = count($siteIds) === 1 && $broken > 0 ? $siteIds[0] : null;
 
             // The mode is stated rather than inherited. A widget is drawn by
             // whoever is drawing the dashboard, and resolving a control-panel
             // template depends on being in that mode: inherited, a caller in
             // site mode gets a template that cannot be found, which the catch
-            // below now turns into a blank tile with the reason only in the log.
+            // below turns into a blank tile with the reason only in the log.
             return Craft::$app->getView()->renderTemplate(
                 'link-audit/_widgets/broken-links',
                 [
-                    'broken' => $counts['broken'] ?? 0,
+                    'broken' => $broken,
+                    'brokenPageCount' => $pageSiteId !== null ? $reports->brokenPageCount($pageSiteId) : 0,
                     'latestScan' => $latestScan,
                     'multiSite' => count($editableSites) > 1,
+                    'pages' => $pageSiteId !== null ? $reports->pagesToFix($pageSiteId, 3, 1) : [],
                     'permanentRedirects' => $counts['permanentRedirect'] ?? 0,
                     'scopedSite' => $scopedSite,
                 ],

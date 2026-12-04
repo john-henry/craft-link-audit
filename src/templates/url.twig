@@ -3,10 +3,11 @@
 {% import '_includes/forms.twig' as forms %}
 
 {% set title = 'URL'|t('link-audit') %}
-{% set selectedSubnavItem = 'overview' %}
+{% set selectedSubnavItem = 'links' %}
 {% set returnUrl = 'link-audit/url?hash=' ~ url.urlHash %}
 {% set crumbs = [
-    { label: 'Link Audit'|t('link-audit'), url: cpUrl('link-audit') },
+    { label: 'Link Audit'|t('link-audit'), url: cpUrl('link-audit', { site: site.handle }) },
+    { label: 'Links'|t('link-audit'), url: cpUrl('link-audit/links', { site: site.handle }) },
     { label: title },
 ] %}
 
@@ -19,20 +20,21 @@
     }]|merge(crumbs) %}
 {% endif %}
 
-{% block content %}
+{% block main %}
+<div class="content-grid__main" id="link-audit-url">
     <div class="pane">
-        <div class="flex" style="align-items:center;gap:8px;flex-wrap:wrap">
-            <span class="status {{ statusColour }}"></span>
+        <div class="link-audit-verdict">
+            <span class="status {{ statusColour }}" aria-hidden="true"></span>
             <strong>{{ statusLabel }}</strong>
             {% if url.httpStatus %}
                 {% if url.redirectStatus %}
                     {% set redirectKind = url.redirectStatus < 300 ? '2xx' : (url.redirectStatus < 400 ? '3xx' : (url.redirectStatus < 500 ? '4xx' : '5xx')) %}
                     <span class="link-audit-code link-audit-code--{{ redirectKind }}" title="{{ redirectCodeTitle }}">{{ url.redirectStatus }}</span>
-                    <span class="light">&rarr;</span>
+                    <span class="light" aria-hidden="true">&rarr;</span>
                 {% endif %}
                 {% set codeKind = url.httpStatus < 300 ? '2xx' : (url.httpStatus < 400 ? '3xx' : (url.httpStatus < 500 ? '4xx' : '5xx')) %}
                 <span class="link-audit-code link-audit-code--{{ codeKind }}" title="{{ codeTitle }}">{{ url.httpStatus }}</span>
-                <span class="light">
+                <span class="visually-hidden">
                     {% if url.redirectStatus %}
                         {{ 'what the address answered with, then where it ended up'|t('link-audit') }}
                     {% else %}
@@ -42,32 +44,46 @@
             {% endif %}
         </div>
 
-        <p style="margin-top:10px;word-break:break-all">
-            {% if isOpenable %}
-                <a href="{{ url.url }}" target="_blank" rel="noopener noreferrer" data-icon="external" style="display:inline-flex;align-items:center;gap:6px">{{ url.url }}</a>
-            {% else %}
+        <h2 class="link-audit-url-title">
+            {%- if isOpenable -%}
+                <a href="{{ url.url }}" target="_blank" rel="noopener noreferrer">{{ url.url }}<span class="link-audit-external" data-icon="external" aria-hidden="true"></span><span class="visually-hidden">{{ 'Opens in a new window'|t('app') }}</span></a>
+            {%- else -%}
                 {{ urlLabel }}
-                {% if urlLabel == url.url %}
-                    <span class="light">{{ 'Not opened from here: the plugin only follows http and https.'|t('link-audit') }}</span>
-                {% else %}
-                    <span class="light">{{ 'An element link with no address of its own, so there is nothing to open or copy.'|t('link-audit') }}</span>
-                {% endif %}
-            {% endif %}
-        </p>
+            {%- endif -%}
+        </h2>
 
+        {% if not isOpenable %}
+            <p class="light link-audit-url-note">
+                {% if urlLabel == url.url %}
+                    {{ 'Not opened from here: the plugin only follows http and https.'|t('link-audit') }}
+                {% else %}
+                    {{ 'An element link with no address of its own, so there is nothing to open or copy.'|t('link-audit') }}
+                {% endif %}
+            </p>
+        {% endif %}
+
+        <p class="link-audit-next-step">{{ nextStep }}</p>
+
+        {% include 'link-audit/_includes/code-badges' %}
         {% css %}
-        .link-audit-code { display: inline-block; padding: 1px 7px; border-radius: var(--radius-md); font-size: 12px; font-weight: 600; }
-        .link-audit-code--2xx { background: var(--bg-success); color: var(--fg-success); }
-        .link-audit-code--3xx { background: var(--bg-notice); color: var(--fg-notice); }
-        .link-audit-code--4xx { background: var(--bg-error); color: var(--fg-error); }
-        .link-audit-code--5xx { background: var(--bg-warning); color: var(--fg-warning); }
-        .link-audit-meta { background-color: var(--gray-050); }
+        .link-audit-verdict { display: flex; align-items: center; gap: var(--s); flex-wrap: wrap; }
+        .link-audit-verdict .status { margin: 0; }
+        .link-audit-url-title { margin: var(--m) 0 0; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+        .link-audit-url-title .link-audit-external::before { margin-inline-start: 6px; font-size: 0.7em; vertical-align: 0.15em; }
+        .link-audit-url-note { margin: var(--xs) 0 0; }
+        .link-audit-next-step { margin: var(--s) 0 0; }
+        .link-audit-other-sites { margin-block: var(--m) 0; }
+        .link-audit-ignore--after { margin-block-start: var(--l); padding-block-start: var(--l); border-block-start: 1px solid var(--border-hairline); }
+        .link-audit-ignore > p { max-width: 70ch; }
+        .link-audit-ignore-form { align-items: center; gap: var(--s); flex-wrap: wrap; }
+        .link-audit-meta-box { margin-top: 14px; border-radius: var(--large-border-radius); background-color: var(--gray-050); overflow: hidden; }
+        .link-audit-meta { margin: 0; background-color: transparent; }
         .link-audit-meta > .data:not(:first-child) { border-block-start: 1px solid var(--border-hairline); }
         .link-audit-meta > .data > .heading,
         .link-audit-meta > .data > .value { display: flex; align-items: center; margin: 0; }
-        .link-audit-meta > details { border-block-start: 1px solid var(--border-hairline); padding: var(--s) var(--m); }
-        .link-audit-meta > details > summary { cursor: pointer; }
-        .link-audit-meta > details > p { margin-block: var(--s) 0; }
+        .link-audit-meta-box > details { border-block-start: 1px solid var(--border-hairline); padding: var(--s) var(--m); }
+        .link-audit-meta-box > details > summary { cursor: pointer; }
+        .link-audit-meta-box > details > p { margin-block: var(--s) 0; }
         .link-audit-ignore-form { min-width: 0; flex-wrap: wrap; }
         .link-audit-ignore-form input.text { max-width: 100%; }
         @media (max-width: 672px) {
@@ -76,7 +92,166 @@
             .link-audit-ignore-form .btn { width: 100%; justify-content: center; }
         }
         {% endcss %}
-        <div class="meta read-only link-audit-meta" style="margin-top:14px;border-radius:var(--large-border-radius)">
+    </div>
+
+    <div class="pane">
+        <h2>{{ 'Where it appears'|t('link-audit') }}</h2>
+        {% if referenceCount > 0 %}
+            <p class="light">{{ 'Each page opens at the field holding the link, so you can fix it there.'|t('link-audit') }}</p>
+        {% endif %}
+
+        {% if referenceCount == 0 %}
+            <p class="light">
+                {{ otherSites|length
+                    ? 'Nothing on {site} points at this URL.'|t('link-audit', { site: site.name|t('site') })
+                    : 'Nothing you can read points at this URL any more.'|t('link-audit') }}
+            </p>
+        {% else %}
+            {% if referenceCount > referencesShown %}
+                <p class="light">
+                    {{ 'Showing the first {shown} of {total} places.'|t('link-audit', {
+                        shown: referencesShown,
+                        total: referenceCount,
+                    }) }}
+                </p>
+            {% endif %}
+
+            {% css %}
+            .link-audit-refs-scroll { overflow-x: auto; }
+            .link-audit-refs-scroll > table { min-width: 560px; }
+            .link-audit-block-type { white-space: nowrap; }
+            .link-audit-block-type .cp-icon { display: inline-flex; vertical-align: -2px; margin-inline-end: 4px; }
+            {% endcss %}
+            <div class="link-audit-refs-scroll">
+            <table class="data fullwidth">
+                <thead>
+                    <tr>
+                        <th scope="col">{{ 'Page'|t('link-audit') }}</th>
+                        <th scope="col">{{ 'Type'|t('link-audit') }}</th>
+                        <th scope="col">{{ 'Site'|t('link-audit') }}</th>
+                        <th scope="col">{{ 'Field'|t('link-audit') }}</th>
+                        <th scope="col">{{ 'Link Text'|t('link-audit') }}</th>
+                        <th scope="col">{{ 'Came From'|t('link-audit') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for reference in references %}
+                        <tr>
+                            <td>
+                                {% if reference.editUrl %}
+                                    <a href="{{ reference.editUrl }}">{{ reference.element.uiLabel }}</a>
+                                {% elseif reference.hidden ?? false %}
+                                    <span class="light">{{ 'A page you can’t view'|t('link-audit') }}</span>
+                                {% elseif reference.element %}
+                                    {{ reference.element.uiLabel }}
+                                {% else %}
+                                    <span class="light">{{ 'Gone'|t('link-audit') }}</span>
+                                {% endif %}
+                                {% if reference.nested %}
+                                    <span class="light">
+                                        {% if reference.blockType %}
+                                            {% set blockLabel %}<span class="link-audit-block-type">{% if reference.blockIcon %}<span class="cp-icon puny {{ reference.blockColor }}" aria-hidden="true">{{ iconSvg(reference.blockIcon) }}</span>{% endif %}{{ reference.blockType }}</span>{% endset %}
+                                            {{ '(in a {type} block)'|t('link-audit', { type: blockLabel })|raw }}
+                                        {% else %}
+                                            {{ '(in a block)'|t('link-audit') }}
+                                        {% endif %}
+                                    </span>
+                                {% endif %}
+                            </td>
+                            <td>{{ reference.elementType }}</td>
+                            <td>{{ reference.site ? reference.site.name|t('site') : '-' }}</td>
+                            <td>
+                                {% if reference.source == 'rendered' %}
+                                    <span class="light">{{ 'In the template, not a field'|t('link-audit') }}</span>
+                                {% else %}
+                                    {{ reference.fieldName ?? '-' }}
+                                {% endif %}
+                            </td>
+                            <td>{{ reference.linkText ?? '-' }}</td>
+                            <td>{{ sourceOptions[reference.source] ?? reference.source }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        {% endif %}
+
+        {% if otherSites|length %}
+            {% set otherSiteLinks = otherSites|map(other => '<a href="' ~ cpUrl('link-audit/url', { hash: url.urlHash, site: other.site.handle })|e('html_attr') ~ '">' ~ ('{site} ({count, plural, =1{# place} other{# places}})'|t('link-audit', { site: other.site.name|t('site'), count: other.total }))|e ~ '</a>') %}
+            <p class="link-audit-other-sites" data-other-sites="{{ otherSites|length }}">
+                {{ 'Also on {sites}.'|t('link-audit', { sites: otherSiteLinks|join(', ') })|raw }}
+            </p>
+        {% endif %}
+    </div>
+
+    {% if canRunScans or canManageIgnores %}
+        <div class="pane">
+            <h2>{{ 'Check again or ignore'|t('link-audit') }}</h2>
+
+            {% if isIgnored %}
+                <p class="light">
+                    {{ 'This one is being left alone. It is kept out of every list and never checked, until somebody puts it back.'|t('link-audit') }}
+                </p>
+
+                {% if canManageIgnores %}
+                    <form method="post" accept-charset="UTF-8" style="margin-top:10px">
+                        {{ csrfInput() }}
+                        {{ actionInput('link-audit/url-actions/restore') }}
+                        {{ redirectInput(returnUrl) }}
+                        {{ forms.hidden({ name: 'hash', value: url.urlHash }) }}
+                        <button type="submit" class="btn submit" data-link-audit-submit>
+                            <span class="label">{{ 'Restore'|t('link-audit') }}</span>
+                            <div class="spinner spinner-absolute"></div>
+                        </button>
+                    </form>
+                {% endif %}
+            {% else %}
+                {% if canRunScans %}
+                    <form method="post" accept-charset="UTF-8">
+                        {{ csrfInput() }}
+                        {{ actionInput('link-audit/url-actions/recheck') }}
+                        {{ redirectInput(returnUrl) }}
+                        {{ forms.hidden({ name: 'hash', value: url.urlHash }) }}
+                        <button type="submit" class="btn submit" data-link-audit-submit>
+                            <span class="label">{{ 'Check again'|t('link-audit') }}</span>
+                            <div class="spinner spinner-absolute"></div>
+                        </button>
+                    </form>
+                {% endif %}
+
+                {% if canManageIgnores %}
+                    <div class="link-audit-ignore{{ canRunScans ? ' link-audit-ignore--after' }}">
+                        <p class="light">
+                            {{ 'Ignoring keeps it off every list on every site until somebody restores it. A note with the ignore is optional, and worth writing: the next person will want to know.'|t('link-audit') }}
+                        </p>
+                        <form method="post" accept-charset="UTF-8" class="flex link-audit-ignore-form">
+                            {{ csrfInput() }}
+                            {{ actionInput('link-audit/url-actions/ignore') }}
+                            {{ redirectInput(returnUrl) }}
+                            {{ forms.hidden({ name: 'hash', value: url.urlHash }) }}
+                            <label for="link-audit-ignore-note">{{ 'Why you are leaving it'|t('link-audit') }}</label>
+                            {{ forms.text({
+                                id: 'link-audit-ignore-note',
+                                name: 'note',
+                                value: '',
+                                size: 40,
+                                placeholder: 'Optional'|t('link-audit'),
+                            }) }}
+                            <button type="submit" class="btn" data-link-audit-submit>
+                                <span class="label">{{ 'Ignore this URL'|t('link-audit') }}</span>
+                                <div class="spinner spinner-absolute"></div>
+                            </button>
+                        </form>
+                    </div>
+                {% endif %}
+            {% endif %}
+        </div>
+    {% endif %}
+
+    <div class="pane">
+        <h2>{{ 'Details'|t('link-audit') }}</h2>
+        <div class="link-audit-meta-box" style="margin-top:0">
+        <dl class="meta read-only link-audit-meta">
             {% if url.reason %}
                 <div class="data">
                     <dt class="heading">{{ 'Why'|t('link-audit') }}</dt>
@@ -131,6 +306,7 @@
                 <dt class="heading">{{ 'Failures in a Row'|t('link-audit') }}</dt>
                 <dd class="value">{{ url.failCount }}</dd>
             </div>
+        </dl>
             {% if url.method or rawMessage %}
                 <details>
                     <summary>{{ 'Technical Detail'|t('link-audit') }}</summary>
@@ -149,144 +325,6 @@
                 </details>
             {% endif %}
         </div>
-    </div>
-
-    {% if canRunScans or canManageIgnores %}
-        <div class="pane" style="margin-top:14px">
-            <h2>{{ 'Do something about it'|t('link-audit') }}</h2>
-
-            {% if isIgnored %}
-                <p class="light">
-                    {{ 'This one is being left alone. It is kept out of every list and never checked, until somebody puts it back.'|t('link-audit') }}
-                </p>
-
-                {% if canManageIgnores %}
-                    <form method="post" accept-charset="UTF-8" style="margin-top:10px">
-                        {{ csrfInput() }}
-                        {{ actionInput('link-audit/url-actions/restore') }}
-                        {{ redirectInput(returnUrl) }}
-                        {{ forms.hidden({ name: 'hash', value: url.urlHash }) }}
-                        <button type="submit" class="btn submit" data-link-audit-submit>
-                            <span class="label">{{ 'Restore'|t('link-audit') }}</span>
-                            <div class="spinner spinner-absolute"></div>
-                        </button>
-                    </form>
-                {% endif %}
-            {% else %}
-                {% if canManageIgnores %}
-                    <p class="light">
-                        {{ 'Ignoring keeps it off every list until somebody restores it. A note with the ignore is optional, and worth writing: the next person will want to know.'|t('link-audit') }}
-                    </p>
-                {% endif %}
-
-                <div class="flex" style="align-items:center;gap:14px;flex-wrap:wrap">
-                    {% if canRunScans %}
-                        <form method="post" accept-charset="UTF-8">
-                            {{ csrfInput() }}
-                            {{ actionInput('link-audit/url-actions/recheck') }}
-                            {{ redirectInput(returnUrl) }}
-                            {{ forms.hidden({ name: 'hash', value: url.urlHash }) }}
-                            <button type="submit" class="btn" data-link-audit-submit>
-                                <span class="label">{{ 'Check again'|t('link-audit') }}</span>
-                                <div class="spinner spinner-absolute"></div>
-                            </button>
-                        </form>
-                    {% endif %}
-
-                    {% if canManageIgnores %}
-                        <form method="post" accept-charset="UTF-8" class="flex link-audit-ignore-form" style="align-items:center;gap:8px">
-                            {{ csrfInput() }}
-                            {{ actionInput('link-audit/url-actions/ignore') }}
-                            {{ redirectInput(returnUrl) }}
-                            {{ forms.hidden({ name: 'hash', value: url.urlHash }) }}
-                            {{ forms.text({
-                                name: 'note',
-                                value: '',
-                                size: 40,
-                                placeholder: 'Why you are leaving it'|t('link-audit'),
-                                labelledBy: 'link-audit-ignore-note-label',
-                            }) }}
-                            <span id="link-audit-ignore-note-label" class="visually-hidden">{{ 'Why you are leaving it'|t('link-audit') }}</span>
-                            <button type="submit" class="btn" data-link-audit-submit>
-                                <span class="label">{{ 'Ignore this URL'|t('link-audit') }}</span>
-                                <div class="spinner spinner-absolute"></div>
-                            </button>
-                        </form>
-                    {% endif %}
-                </div>
-            {% endif %}
-        </div>
-    {% endif %}
-
-    <div class="pane" style="margin-top:14px">
-        <h2>{{ 'Where it appears'|t('link-audit') }}</h2>
-
-        {% if referenceCount == 0 %}
-            <p class="light">{{ 'Nothing you can read points at this URL any more.'|t('link-audit') }}</p>
-        {% else %}
-            {% if referenceCount > referencesShown %}
-                <p class="light">
-                    {{ 'Showing the first {shown} of {total} places.'|t('link-audit', {
-                        shown: referencesShown,
-                        total: referenceCount,
-                    }) }}
-                </p>
-            {% endif %}
-
-            {% css %}
-            .link-audit-refs-scroll { overflow-x: auto; }
-            .link-audit-refs-scroll > table { min-width: 560px; }
-            {% endcss %}
-            <div class="link-audit-refs-scroll">
-            <table class="data fullwidth">
-                <thead>
-                    <tr>
-                        <th scope="col">{{ 'Page'|t('link-audit') }}</th>
-                        <th scope="col">{{ 'Type'|t('link-audit') }}</th>
-                        <th scope="col">{{ 'Site'|t('link-audit') }}</th>
-                        <th scope="col">{{ 'Field'|t('link-audit') }}</th>
-                        <th scope="col">{{ 'Link Text'|t('link-audit') }}</th>
-                        <th scope="col">{{ 'Came From'|t('link-audit') }}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for reference in references %}
-                        <tr>
-                            <td>
-                                {% if reference.editUrl %}
-                                    <a href="{{ reference.editUrl }}">{{ reference.element.uiLabel }}</a>
-                                {% elseif reference.hidden ?? false %}
-                                    <span class="light">{{ 'A page you can’t view'|t('link-audit') }}</span>
-                                {% elseif reference.element %}
-                                    {{ reference.element.uiLabel }}
-                                {% else %}
-                                    <span class="light">{{ 'Gone'|t('link-audit') }}</span>
-                                {% endif %}
-                                {% if reference.nested %}
-                                    <span class="light">
-                                        {{ reference.blockType
-                                            ? '(in a {type} block)'|t('link-audit', { type: reference.blockType })
-                                            : '(in a block)'|t('link-audit') }}
-                                    </span>
-                                {% endif %}
-                            </td>
-                            <td>{{ reference.elementType }}</td>
-                            <td>{{ reference.site ? reference.site.name|t('site') : '-' }}</td>
-                            <td>
-                                {% if reference.source == 'rendered' %}
-                                    <span class="light">{{ 'In the template, not a field'|t('link-audit') }}</span>
-                                {% else %}
-                                    {{ reference.fieldName ?? '-' }}
-                                {% endif %}
-                            </td>
-                            <td>{{ reference.linkText ?? '-' }}</td>
-                            <td>{{ sourceOptions[reference.source] ?? reference.source }}</td>
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-            </div>
-        {% endif %}
     </div>
 
     {% js %}
@@ -313,4 +351,5 @@
         });
     })();
     {% endjs %}
+</div>
 {% endblock %}

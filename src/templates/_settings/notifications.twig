@@ -84,4 +84,18 @@
         warning: config.notifyBrokenThreshold is defined ? 'Set in config/link-audit.php.'|t('link-audit'),
         disabled: readOnly or config.notifyBrokenThreshold is defined,
     }) }}
+
+    <hr>
+
+    {{ forms.lightswitchField({
+        label: 'Weekly Summary'|t('link-audit'),
+        instructions: 'Once a week, send how many links are broken on each site, how many broke and how many were fixed, and name the ones that broke that week.'|t('link-audit')
+            ~ ' <span class="info">' ~ 'It goes to the email recipients and the Slack webhook above, whichever are filled in, even with the per-scan messages turned off. It counts scans of all content and of what changed.'|t('link-audit') ~ '</span>',
+        id: 'notifyDigestEnabled',
+        name: 'settings[notifyDigestEnabled]',
+        on: settings.notifyDigestEnabled,
+        errors: settings.getErrors('notifyDigestEnabled'),
+        warning: config.notifyDigestEnabled is defined ? 'Set in config/link-audit.php.'|t('link-audit'),
+        disabled: readOnly or config.notifyDigestEnabled is defined,
+    }) }}
 {% endblock %}

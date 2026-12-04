@@ -73,7 +73,7 @@ class LinkAudit extends BasePlugin
     /**
      * @inheritdoc
      */
-    public string $schemaVersion = '1.0.1';
+    public string $schemaVersion = '1.0.3';
 
     // =========================================================================
     // Public Methods
@@ -114,6 +114,8 @@ class LinkAudit extends BasePlugin
         $this->_registerGarbageCollection();
         $this->_registerQueueEvents();
         $this->_registerWidgetTypes();
+        // Craft answers MCP from the console as well as over the web.
+        $this->_registerMcpCapabilities();
 
         if (Craft::$app instanceof ConsoleApplication) {
             return;
