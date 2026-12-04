@@ -37,10 +37,9 @@ function cpPageTemplates(): array
 
         $name = substr($file->getPathname(), strlen($root) + 1);
 
-        // A layout is not a page. It extends the control-panel layout the same
-        // way, but the page extending it is the one that knows which entry it
-        // belongs under, so requiring a layout to name one would mean every
-        // page sharing it claimed the same.
+        // A layout is not a page. Where one names the entry, every page
+        // extending it belongs under that entry, and the checks follow the
+        // page up to it.
         if (str_starts_with($name, '_layouts/')) {
             continue;
         }
@@ -56,6 +55,25 @@ function cpPageTemplates(): array
     return $pages;
 }
 
+/**
+ * The subnav entry a template marks, set on the page itself or on one of the
+ * plugin's own layouts it extends.
+ */
+function cpSubnavItem(string $source): ?string
+{
+    if (preg_match("/selectedSubnavItem\s*=\s*'([^']+)'/", $source, $m)) {
+        return $m[1];
+    }
+
+    if (!preg_match("#extends 'link-audit/(_layouts/[^']+)'#", $source, $m)) {
+        return null;
+    }
+
+    $layout = dirname(__DIR__, 2) . '/src/templates/' . $m[1] . '.twig';
+
+    return is_file($layout) ? cpSubnavItem((string)file_get_contents($layout)) : null;
+}
+
 it('finds the control-panel pages at all', function() {
     // Without this the check below passes on a plugin that renders no pages,
     // which is what a rename of the layout would leave behind.
@@ -65,7 +83,7 @@ it('finds the control-panel pages at all', function() {
 it('marks a subnav entry on every control-panel page', function() {
     $missing = array_keys(array_filter(
         cpPageTemplates(),
-        static fn(string $source): bool => !str_contains($source, 'selectedSubnavItem'),
+        static fn(string $source): bool => cpSubnavItem($source) === null,
     ));
 
     expect($missing)->toBe([]);
@@ -82,12 +100,10 @@ it('only names subnav entries the plugin actually registers', function() {
     $unknown = [];
 
     foreach (cpPageTemplates() as $name => $source) {
-        if (!preg_match("/selectedSubnavItem\s*=\s*'([^']+)'/", $source, $m)) {
-            continue;
-        }
+        $handle = cpSubnavItem($source);
 
-        if (!in_array($m[1], $handles, true)) {
-            $unknown[] = "$name → '{$m[1]}'";
+        if ($handle !== null && !in_array($handle, $handles, true)) {
+            $unknown[] = "$name → '$handle'";
         }
     }
 

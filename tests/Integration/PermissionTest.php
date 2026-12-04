@@ -190,7 +190,7 @@ describe('Acting on one URL', function() {
         $this->post('actions/link-audit/url-actions/ignore', [
             'hash' => $hash,
             'note' => 'Not worth chasing.',
-            'redirect' => Craft::$app->getSecurity()->hashData('link-audit/ignored'),
+            'redirect' => Craft::$app->getSecurity()->hashData('link-audit/links/ignored'),
         ])->assertRedirect();
 
         $status = (new craft\db\Query())

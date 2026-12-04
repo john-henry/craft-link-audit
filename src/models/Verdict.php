@@ -201,6 +201,42 @@ class Verdict
         };
     }
 
+    /**
+     * What somebody looking at a verdict should do about it, in one sentence.
+     *
+     * @param UrlStatus $status The verdict.
+     * @param int|null $httpStatus The final HTTP status code, when there was one.
+     * @param bool|null $redirectPermanent Whether a redirect was permanent.
+     * @param string|null $reason The stored reason code.
+     * @return string The sentence.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public static function nextStep(
+        UrlStatus $status,
+        ?int $httpStatus = null,
+        ?bool $redirectPermanent = null,
+        ?string $reason = null,
+    ): string {
+        return match ($status) {
+            UrlStatus::Broken => match (true) {
+                $reason === self::REASON_FRAGMENT => Craft::t('link-audit', 'The page is there but the anchor isn’t. Point the link at an anchor that exists, or drop the part after the #.'),
+                $httpStatus === 410 => Craft::t('link-audit', 'The other site says this page is gone for good. Take the link out.'),
+                $reason === self::REASON_NO_ELEMENT => Craft::t('link-audit', 'Nothing on this site answers to this address. Link to the page it should go to, or take the link out.'),
+                default => Craft::t('link-audit', 'Change the link to where the page lives now, or take it out. Open a page below to fix it.'),
+            },
+            UrlStatus::Redirect => $redirectPermanent === true
+                ? Craft::t('link-audit', 'The page has moved for good. Change the link to the new address, shown under Ends Up At.')
+                : Craft::t('link-audit', 'Nothing to do. The site is sending visitors on for now, and they still get there.'),
+            UrlStatus::Unreachable => Craft::t('link-audit', 'Nothing to do yet. It is checked again on its own, and only called broken if it keeps failing.'),
+            UrlStatus::Blocked => Craft::t('link-audit', 'Most likely fine. This site refuses automated checks, so open it in a browser if you want to be sure.'),
+            UrlStatus::Unsafe => Craft::t('link-audit', 'Not checked, because it points at a private or reserved network. If that’s a mistake, take the link out.'),
+            UrlStatus::Pending => Craft::t('link-audit', 'Not checked yet. The next scan will ask.'),
+            UrlStatus::Ok => Craft::t('link-audit', 'Nothing to do. It works.'),
+            UrlStatus::Ignored => Craft::t('link-audit', 'Nothing to do. It is being left alone until somebody restores it.'),
+        };
+    }
+
     // =========================================================================
     // Public Methods
     // =========================================================================

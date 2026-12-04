@@ -1,26 +1,13 @@
-{% extends '_layouts/cp' %}
+{% extends 'link-audit/_layouts/links' %}
 
 {% import '_includes/forms.twig' as forms %}
 
 {% set title = 'Ignored'|t('link-audit') %}
-{% set selectedSubnavItem = 'ignored' %}
-{% set crumbs = [
-    { label: 'Link Audit'|t('link-audit'), url: cpUrl('link-audit') },
-    { label: title },
-] %}
-
-{% if sites|length > 1 %}
-    {% set crumbs = [{
-        id: 'site-crumb',
-        icon: 'world',
-        label: site.name|t('site'),
-        menu: { items: siteMenuItems(sites, site), label: 'Select site'|t('app') },
-    }]|merge(crumbs) %}
-{% endif %}
 
 {% block content %}
     <p class="light">
-        {{ 'Somebody decided these do not need reporting. They are left out of every other list and never checked again, and the decision holds through a full rescan. There is nothing to do here unless one of them needs watching again: Restore puts it back on the lists and checks it there and then. URLs quieted by an ignore rule in the settings are not listed here, those are edited in the settings.'|t('link-audit') }}
+        {{ 'Links somebody decided to stop reporting. Restore puts one back on the lists.'|t('link-audit') }}
+        <span class="info">{{ 'An ignored link is never checked again, and the decision holds through a full rescan. Restore checks it there and then. Links quieted by an ignore rule in the settings are not listed here; those are edited in the settings.'|t('link-audit') }}</span>
     </p>
 
     {% if rows|length == 0 %}
@@ -28,22 +15,49 @@
             <p>{{ 'Nothing has been ignored. Every link found is still being reported.'|t('link-audit') }}</p>
         </div>
     {% else %}
-        <div class="pane">
+        {% css %}
+        .link-audit-ignored-scroll { overflow-x: auto; }
+        .link-audit-ignored-scroll > table { min-width: 560px; }
+        .link-audit-restore-bar { display: flex; align-items: center; gap: var(--s); margin-block-end: var(--m); }
+        {% endcss %}
+        {% if canManageIgnores %}
+            <form id="link-audit-restore-selected" class="link-audit-restore-bar" method="post" accept-charset="UTF-8">
+                {{ csrfInput() }}
+                {{ actionInput('link-audit/url-actions/restore-selected') }}
+                <button type="submit" class="btn" disabled>{{ 'Restore Selected'|t('link-audit') }}</button>
+                <span class="light" aria-live="polite" data-link-audit-selected></span>
+            </form>
+        {% endif %}
+        <div class="link-audit-ignored-scroll">
             <table class="data fullwidth">
                 <thead>
                     <tr>
+                        {% if canManageIgnores %}
+                            <td class="checkbox-cell">
+                                <input type="checkbox" class="checkbox" id="link-audit-select-all" data-link-audit-select-all>
+                                <label for="link-audit-select-all"><span class="visually-hidden">{{ 'Select all'|t('link-audit') }}</span></label>
+                            </td>
+                        {% endif %}
                         <th scope="col">{{ 'URL'|t('link-audit') }}</th>
                         <th scope="col">{{ 'Why'|t('link-audit') }}</th>
                         <th scope="col">{{ 'Who'|t('link-audit') }}</th>
                         <th scope="col">{{ 'When'|t('link-audit') }}</th>
                         {% if canManageIgnores %}
-                            <th scope="col">{{ 'Do something'|t('link-audit') }}</th>
+                            <th scope="col">{{ 'Actions'|t('link-audit') }}</th>
                         {% endif %}
                     </tr>
                 </thead>
                 <tbody>
                     {% for row in rows %}
                         <tr>
+                            {% if canManageIgnores %}
+                                <td class="checkbox-cell">
+                                    <input type="checkbox" class="checkbox" id="link-audit-pick-{{ loop.index }}"
+                                           name="hashes[]" value="{{ row.urlHash }}" form="link-audit-restore-selected"
+                                           data-link-audit-pick>
+                                    <label for="link-audit-pick-{{ loop.index }}"><span class="visually-hidden">{{ 'Select {url}'|t('link-audit', { url: row.label ?? row.url ?? row.value ?? row.urlHash }) }}</span></label>
+                                </td>
+                            {% endif %}
                             <td style="word-break:break-all">
                                 {% if row.detailUrl %}
                                     <a href="{{ row.detailUrl }}" title="{{ row.url }}">{{ row.label ?? row.url }}</a>
@@ -66,9 +80,10 @@
                                     <form method="post" accept-charset="UTF-8">
                                         {{ csrfInput() }}
                                         {{ actionInput('link-audit/url-actions/restore') }}
-                                        {{ redirectInput('link-audit/ignored?site=' ~ siteHandle) }}
+                                        {{ redirectInput('link-audit/links/ignored?site=' ~ siteHandle) }}
                                         {{ forms.hidden({ name: 'hash', value: row.urlHash }) }}
-                                        <button type="submit" class="btn small">
+                                        <button type="submit" class="btn small"
+                                                aria-label="{{ 'Restore: {url}'|t('link-audit', { url: row.label ?? row.url ?? row.value ?? row.urlHash }) }}">
                                             {{ 'Restore'|t('link-audit') }}
                                         </button>
                                     </form>
@@ -79,5 +94,37 @@
                 </tbody>
             </table>
         </div>
+
+        {% if canManageIgnores %}
+            {% js %}
+            (function() {
+                'use strict';
+
+                var form = document.getElementById('link-audit-restore-selected');
+                var button = form.querySelector('button[type="submit"]');
+                var status = form.querySelector('[data-link-audit-selected]');
+                var all = document.querySelector('[data-link-audit-select-all]');
+                var picks = Array.prototype.slice.call(document.querySelectorAll('[data-link-audit-pick]'));
+
+                function sync() {
+                    var ticked = picks.filter(function(pick) { return pick.checked; }).length;
+
+                    button.disabled = ticked === 0;
+                    all.checked = ticked > 0 && ticked === picks.length;
+                    all.indeterminate = ticked > 0 && ticked < picks.length;
+                    status.textContent = ticked === 0
+                        ? ''
+                        : Craft.t('link-audit', '{count} selected', { count: ticked });
+                }
+
+                all.addEventListener('change', function() {
+                    picks.forEach(function(pick) { pick.checked = all.checked; });
+                    sync();
+                });
+
+                picks.forEach(function(pick) { pick.addEventListener('change', sync); });
+            })();
+            {% endjs %}
+        {% endif %}
     {% endif %}
 {% endblock %}

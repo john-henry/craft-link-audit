@@ -23,14 +23,14 @@
 ] %}
 
 {% set tabs = {
-    scanning: { label: tabLabels.scanning, url: cpUrl('link-audit/settings/scanning') },
-    http: { label: tabLabels.http, url: cpUrl('link-audit/settings/http') },
-    caching: { label: tabLabels.caching, url: cpUrl('link-audit/settings/caching') },
-    ignores: { label: tabLabels.ignores, url: cpUrl('link-audit/settings/ignores') },
-    notifications: { label: tabLabels.notifications, url: cpUrl('link-audit/settings/notifications') },
-    schedule: { label: tabLabels.schedule, url: cpUrl('link-audit/settings/schedule') },
+    'link-audit-scanning': { label: tabLabels.scanning, url: cpUrl('link-audit/settings/scanning') },
+    'link-audit-http': { label: tabLabels.http, url: cpUrl('link-audit/settings/http') },
+    'link-audit-caching': { label: tabLabels.caching, url: cpUrl('link-audit/settings/caching') },
+    'link-audit-ignores': { label: tabLabels.ignores, url: cpUrl('link-audit/settings/ignores') },
+    'link-audit-notifications': { label: tabLabels.notifications, url: cpUrl('link-audit/settings/notifications') },
+    'link-audit-schedule': { label: tabLabels.schedule, url: cpUrl('link-audit/settings/schedule') },
 } %}
-{% set selectedTab = tab %}
+{% set selectedTab = 'link-audit-' ~ tab %}
 
 {% if readOnly %}
     {% set contentNotice = readOnlyNotice() %}
@@ -51,5 +51,7 @@
         {{ redirectInput('link-audit/settings/' ~ tab) }}
     {% endif %}
 
-    {% block settingsFields %}{% endblock %}
+    <div id="link-audit-{{ tab }}" role="tabpanel" aria-labelledby="tab-link-audit-{{ tab }}">
+        {% block settingsFields %}{% endblock %}
+    </div>
 {% endblock %}

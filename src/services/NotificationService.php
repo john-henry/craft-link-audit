@@ -9,8 +9,11 @@ namespace johnhenry\linkaudit\services;
 use Craft;
 use craft\db\Query;
 use craft\helpers\App;
+use craft\helpers\DateTimeHelper;
+use craft\helpers\Db;
 use craft\helpers\Json;
 use craft\helpers\UrlHelper;
+use DateTime;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\RequestOptions;
 use johnhenry\linkaudit\enums\UrlStatus;
@@ -19,6 +22,7 @@ use johnhenry\linkaudit\helpers\UrlSafety;
 use johnhenry\linkaudit\LinkAudit;
 use johnhenry\linkaudit\models\SettingsModel;
 use johnhenry\linkaudit\models\Verdict;
+use johnhenry\linkaudit\records\DigestRecord;
 use johnhenry\linkaudit\records\ReferenceRecord;
 use johnhenry\linkaudit\records\UrlRecord;
 use Throwable;
@@ -28,7 +32,8 @@ use yii\base\Component;
  * Tells somebody when a scan has found broken links.
  *
  * Two channels, both optional and both off until an admin turns them on: an
- * email to whoever should hear about it, and a post to a Slack webhook.
+ * email to whoever should hear about it, and a post to a Slack webhook. A
+ * weekly summary, also off until asked for, goes to the same places.
  *
  * What counts as "newly broken" is worth being plain about, because it decides
  * what lands in somebody's inbox. With `notifyOnNewBroken` on, which is the
@@ -66,6 +71,24 @@ class NotificationService extends Component
      * @var int Seconds allowed for the whole webhook post.
      */
     private const _WEBHOOK_TIMEOUT = 10;
+
+    /**
+     * @var int Hours after one weekly summary before the next is due. A week
+     * less a margin, so a summary sent after a daily scan goes out after the
+     * same scan the following week rather than slipping a day each time.
+     */
+    private const _DIGEST_DUE_HOURS = 156;
+
+    /**
+     * @var int Days a first summary looks back over.
+     */
+    private const _DIGEST_DAYS = 7;
+
+    /**
+     * @var string Held while deciding whether a summary is due, so garbage
+     * collection and a finishing scan cannot both send one.
+     */
+    private const _DIGEST_MUTEX = 'link-audit:digest';
 
     // =========================================================================
     // Private Properties
@@ -132,6 +155,94 @@ class NotificationService extends Component
         }
 
         if ($settings->notifySlackEnabled) {
+            $this->postToSlack($subject, $body);
+        }
+
+        return true;
+    }
+
+    /**
+     * Sends the weekly summary if it is switched on and a week has gone by
+     * since the last one.
+     *
+     * @return bool Whether a summary was sent.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function sendDigestIfDue(): bool
+    {
+        if (!$this->_settings()->notifyDigestEnabled) {
+            return false;
+        }
+
+        $mutex = Craft::$app->getMutex();
+
+        if (!$mutex->acquire(self::_DIGEST_MUTEX)) {
+            return false;
+        }
+
+        try {
+            $last = $this->_lastDigestSent();
+            $dueAfter = DateTimeHelper::now()->modify('-' . self::_DIGEST_DUE_HOURS . ' hours');
+
+            if ($last !== null && $last > $dueAfter) {
+                return false;
+            }
+
+            return $this->sendDigest($last ?? DateTimeHelper::now()->modify('-' . self::_DIGEST_DAYS . ' days'));
+        } finally {
+            $mutex->release(self::_DIGEST_MUTEX);
+        }
+    }
+
+    /**
+     * Sends a summary of every site's links since a given moment.
+     *
+     * It goes to whichever of the email recipients and the Slack webhook are
+     * filled in, whether or not the per-scan messages are on. The send is
+     * written down before anything goes out, so a mail server that is down
+     * costs one summary rather than a retry on every garbage collection.
+     *
+     * @param DateTime $since The start of the period the summary covers.
+     * @return bool Whether a summary was sent. False when there is nowhere to
+     *              send it, or no scan has recorded any history yet.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function sendDigest(DateTime $since): bool
+    {
+        $toEmail = $this->_recipients() !== [];
+        $toSlack = trim(App::parseEnv($this->_settings()->notifySlackWebhookUrl)) !== '';
+
+        if (!$toEmail && !$toSlack) {
+            Craft::warning('The weekly link summary is on, but there is no email recipient or Slack webhook to send it to.', 'link-audit');
+
+            return false;
+        }
+
+        $history = LinkAudit::$plugin->getHistoryService();
+        $siteIds = Craft::$app->getSites()->getAllSiteIds();
+        $summaries = $history->siteSummariesSince($since, $siteIds);
+
+        if ($summaries === []) {
+            return false;
+        }
+
+        $stillBroken = $history->stillBrokenSince($since, $siteIds, self::_MAX_LISTED);
+        $subject = Craft::t('link-audit', 'Weekly link summary for {site}', [
+            'site' => Craft::$app->getSystemName(),
+        ]);
+        $body = $this->_digestBody($since, $summaries, $stillBroken);
+
+        Db::insert(DigestRecord::tableName(), [
+            'dateSent' => Db::prepareDateForDb(DateTimeHelper::now()),
+        ]);
+
+        if ($toEmail) {
+            $this->sendEmail($subject, $body);
+        }
+
+        if ($toSlack) {
             $this->postToSlack($subject, $body);
         }
 
@@ -307,6 +418,95 @@ class NotificationService extends Component
     }
 
     /**
+     * The weekly summary's body: a line per site, then the addresses that broke
+     * in the period and are still broken.
+     *
+     * @param DateTime $since The start of the period.
+     * @param array<int, array{broken: int, new: int, fixed: int}> $summaries Keyed by site ID.
+     * @param array{total: int, urls: array<int, array{url: string, urlHash: string, siteId: int}>} $stillBroken
+     * @return string The body.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    private function _digestBody(DateTime $since, array $summaries, array $stillBroken): string
+    {
+        $sites = Craft::$app->getSites();
+
+        $lines = [
+            Craft::t('link-audit', 'How the links on {site} have gone since {date}.', [
+                'site' => Craft::$app->getSystemName(),
+                'date' => Craft::$app->getFormatter()->asDate($since, 'long'),
+            ]),
+            '',
+        ];
+
+        foreach ($summaries as $siteId => $summary) {
+            $site = $sites->getSiteById($siteId);
+
+            if ($site === null) {
+                continue;
+            }
+
+            $lines[] = Craft::t(
+                'link-audit',
+                '{site}: {broken, plural, =0{no broken links} =1{one broken link} other{# broken links}} now. {new, plural, =0{None broke} =1{One broke} other{# broke}} and {fixed, plural, =0{none were fixed} =1{one was fixed} other{# were fixed}}.',
+                [
+                    'site' => Craft::t('site', $site->getName()),
+                    'broken' => $summary['broken'],
+                    'new' => $summary['new'],
+                    'fixed' => $summary['fixed'],
+                ],
+            );
+        }
+
+        if ($stillBroken['urls'] !== []) {
+            $report = LinkAudit::$plugin->getReportService();
+
+            $lines[] = '';
+            $lines[] = Craft::t('link-audit', 'Broke in that time and still broken:');
+
+            foreach ($stillBroken['urls'] as $url) {
+                $lines[] = '- ' . $report->urlLabel($url['url'], $url['siteId']);
+                $lines[] = '  ' . UrlHelper::cpUrl('link-audit/url', ['hash' => $url['urlHash']]);
+            }
+
+            if ($stillBroken['total'] > count($stillBroken['urls'])) {
+                $lines[] = '';
+                $lines[] = Craft::t('link-audit', 'And {count} more.', [
+                    'count' => $stillBroken['total'] - count($stillBroken['urls']),
+                ]);
+            }
+        }
+
+        $lines[] = '';
+        $lines[] = Craft::t('link-audit', 'The Overview has the rest: {url}', [
+            'url' => UrlHelper::cpUrl('link-audit'),
+        ]);
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * When the last weekly summary went out.
+     *
+     * @return DateTime|null The time, or null if none has.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    private function _lastDigestSent(): ?DateTime
+    {
+        $value = (new Query())
+            ->from([DigestRecord::tableName()])
+            ->max('[[dateSent]]');
+
+        if ($value === null) {
+            return null;
+        }
+
+        return DateTimeHelper::toDateTime($value) ?: null;
+    }
+
+    /**
      * The broken URLs this message is about.
      *
      * Orphans are left out through the reference join: a URL nothing points at
@@ -367,7 +567,7 @@ class NotificationService extends Component
             }
         }
 
-        return UrlHelper::cpUrl('link-audit/broken', $params);
+        return UrlHelper::cpUrl('link-audit/links/broken', $params);
     }
 
     /**

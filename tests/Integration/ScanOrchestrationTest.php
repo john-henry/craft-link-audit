@@ -420,10 +420,10 @@ it('keeps one site\'s references safe from a tag pinned at it read on another si
         ->indexBy('siteId')
         ->column();
 
-    // Every site the entry lives on carries all three references. Before the
-    // grouping fix, whichever site was extracted LAST would file the pinned
-    // tag's reference under site one, and the replace call carrying that lone
-    // row wiped everything site one had.
+    // Every site the entry lives on carries all three references. Grouped by
+    // the wrong site, the pinned tag's reference from whichever site was
+    // extracted last lands under site one, and the replace call carrying that
+    // lone row wipes everything site one had.
     expect($bySite)->not->toBeEmpty()
         ->and(array_values(array_unique(array_map('intval', $bySite))))->toBe([3]);
 });

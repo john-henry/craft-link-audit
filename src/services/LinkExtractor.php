@@ -14,6 +14,7 @@ use craft\commerce\elements\Product;
 use craft\commerce\elements\Variant;
 use craft\elements\Asset;
 use craft\elements\Category;
+use craft\elements\ContentBlock;
 use craft\elements\db\ElementQueryInterface;
 use craft\elements\Entry;
 use craft\fields\BaseRelationField;
@@ -527,6 +528,20 @@ class LinkExtractor extends Component
                 field: $field,
                 element: $element,
                 ownerElementId: $ownerElementId,
+            );
+        }
+
+        // A Content Block field holds its one nested element itself rather than
+        // a query for it. The class only exists from Craft 5.8.
+        if (class_exists(ContentBlock::class) && $value instanceof ContentBlock) {
+            if ($value->id === null || !$this->_isLive($value)) {
+                return [];
+            }
+
+            return $this->_fromElement(
+                element: $value,
+                ownerElementId: $ownerElementId,
+                depth: $depth + 1,
             );
         }
 

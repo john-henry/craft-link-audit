@@ -4,11 +4,17 @@
 
 {% block settingsFields %}
     {% set elementTypeChoices = [] %}
+    {% set otherElementTypeChoices = [] %}
     {% for class, label in elementTypeOptions %}
-        {% set elementTypeChoices = elementTypeChoices|merge([{ label: label, value: class }]) %}
+        {% if class in elementTypeDefaults or class in scannedElementTypes %}
+            {% set elementTypeChoices = elementTypeChoices|merge([{ label: label, value: class }]) %}
+        {% else %}
+            {% set otherElementTypeChoices = otherElementTypeChoices|merge([{ label: label, value: class }]) %}
+        {% endif %}
     {% endfor %}
+    {% set elementTypesLocked = readOnly or config.scannedElementTypes is defined %}
 
-    {% if elementTypeChoices|length %}
+    {% if elementTypeChoices|length or otherElementTypeChoices|length %}
         {{ forms.checkboxSelectField({
             label: 'Scanned Element Types'|t('link-audit'),
             instructions: 'Tick what a scan should read.'|t('link-audit')
@@ -18,8 +24,30 @@
             options: elementTypeChoices,
             values: scannedElementTypes,
             warning: config.scannedElementTypes is defined ? 'Set in config/link-audit.php, so this is what is used no matter what is saved here.'|t('link-audit'),
-            disabled: readOnly or config.scannedElementTypes is defined,
+            disabled: elementTypesLocked,
         }) }}
+
+        {% if otherElementTypeChoices|length %}
+            <details class="field link-audit-other-types">
+                <summary>{{ 'Other element types ({count})'|t('link-audit', { count: otherElementTypeChoices|length }) }}</summary>
+                <p class="light">{{ 'Orders, users, addresses, form submissions and the like. Editors rarely put a link in these, and a big site has a great many of them.'|t('link-audit') }}</p>
+                {% for choice in otherElementTypeChoices %}
+                    <div>
+                        {{ forms.checkbox({
+                            name: 'settings[scannedElementTypes][]',
+                            value: choice.value,
+                            label: choice.label,
+                            checked: false,
+                            disabled: elementTypesLocked,
+                        }) }}
+                    </div>
+                {% endfor %}
+            </details>
+            {% css %}
+            .link-audit-other-types > summary { cursor: pointer; }
+            .link-audit-other-types > p { margin-block: var(--s); }
+            {% endcss %}
+        {% endif %}
     {% endif %}
 
     {{ forms.lightswitchField({
@@ -73,7 +101,7 @@
     {{ forms.lightswitchField({
         label: 'Scan Navigation Nodes'|t('link-audit'),
         instructions: 'Read the links in your navigations as well as the ones in your content.'|t('link-audit')
-            ~ ' <span class="info">' ~ 'Worth leaving on: a nav link lives on the node rather than in anybody\'s entry, so nothing else in a scan ever sees it, which is why navigations quietly carry links nobody has checked in years.'|t('link-audit') ~ '</span>',
+            ~ ' <span class="info">' ~ 'Worth leaving on: a nav link lives on the node rather than in anybody\'s entry, so nothing else in a scan ever sees it, which is why navigations often carry links nobody has checked in years.'|t('link-audit') ~ '</span>',
         id: 'scanNavigationNodes',
         name: 'settings[scanNavigationNodes]',
         on: settings.scanNavigationNodes,
@@ -99,7 +127,7 @@
         {{ forms.textField({
             label: 'Maximum Pages Per Crawl'|t('link-audit'),
             instructions: 'The ceiling on how many pages one crawl fetches.'|t('link-audit')
-                ~ ' <span class="info">' ~ 'Pages are taken in a fixed order and whatever is left over is named in the log, so a crawl that stops short says so rather than quietly handing you a report that looks complete.'|t('link-audit') ~ '</span>',
+                ~ ' <span class="info">' ~ 'Pages are taken in a fixed order and whatever is left over is named in the log, so when a crawl stops short, you can see what it missed.'|t('link-audit') ~ '</span>',
             id: 'maxPagesToCrawl',
             name: 'settings[maxPagesToCrawl]',
             value: settings.maxPagesToCrawl,

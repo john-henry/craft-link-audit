@@ -1,6 +1,6 @@
 {% extends 'link-audit/_layouts/status-page' %}
 
 {% set title = 'Unverifiable'|t('link-audit') %}
-{% set selectedSubnavItem = 'blocked' %}
-{% set blurb = 'None of these is necessarily broken. The websites they point at refuse to answer anything but a person in a browser, so the checker cannot get an honest answer out of them, and plenty of big sites do exactly that. There is usually nothing to fix here: open one in a new tab, and if the page comes up, leave the link alone.'|t('link-audit') %}
+{% set blurb = 'These sites turn away automated checks, so they most likely work. Open one in a new tab to be sure.'|t('link-audit') %}
+{% set blurbInfo = 'Plenty of big sites refuse to answer anything but a person in a browser, so the checker cannot get an honest answer out of them. They are never counted as broken.'|t('link-audit') %}
 {% set emptyMessage = 'Nothing on this site refused the checker.'|t('link-audit') %}

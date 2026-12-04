@@ -130,7 +130,7 @@ describe('A URL only another site points at', function() {
 
         $this->actingAs(fenceReader());
 
-        $this->get('admin/link-audit/ignored')
+        $this->get('admin/link-audit/links/ignored')
             ->assertOk()
             ->assertDontSee('fenced-from-the-ignored-list');
     });
@@ -220,7 +220,7 @@ describe('A URL this reader\'s own site points at', function() {
 
         $this->post('actions/link-audit/url-actions/ignore', [
             'hash' => $hash,
-            'redirect' => Craft::$app->getSecurity()->hashData('link-audit/ignored'),
+            'redirect' => Craft::$app->getSecurity()->hashData('link-audit/links/ignored'),
         ])->assertRedirect();
 
         $row = LinkAudit::getInstance()->getReportService()->urlByHash($hash);

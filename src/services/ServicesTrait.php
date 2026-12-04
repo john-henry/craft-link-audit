@@ -15,6 +15,7 @@ use yii\base\InvalidConfigException;
  * narrows Yii's signed `?object` return so static analysis can resolve it.
  *
  * @property-read ExportService $exportService
+ * @property-read HistoryService $historyService
  * @property-read HostState $hostState
  * @property-read HttpChecker $httpChecker
  * @property-read IgnoreService $ignoreService
@@ -48,6 +49,7 @@ trait ServicesTrait
         return [
             'components' => [
                 'exportService' => ExportService::class,
+                'historyService' => HistoryService::class,
                 'hostState' => HostState::class,
                 'httpChecker' => HttpChecker::class,
                 'ignoreService' => IgnoreService::class,
@@ -80,6 +82,22 @@ trait ServicesTrait
     {
         $component = $this->get('exportService');
         assert($component instanceof ExportService);
+
+        return $component;
+    }
+
+    /**
+     * Returns the scan history service.
+     *
+     * @return HistoryService The history service instance.
+     * @throws InvalidConfigException If the component cannot be resolved.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function getHistoryService(): HistoryService
+    {
+        $component = $this->get('historyService');
+        assert($component instanceof HistoryService);
 
         return $component;
     }

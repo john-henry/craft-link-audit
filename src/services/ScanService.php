@@ -285,14 +285,22 @@ class ScanService extends Component
             }
         }
 
+        // The rows answered without a request are counted before the HTTP
+        // batch starts, and each request is counted as it settles, because the
+        // progress pane reads these counters while the chunk is still running.
+        if ($scanId !== null) {
+            $this->recordCheckProgress($scanId, $checked, $broken);
+        }
+
         if ($external !== []) {
             $written = [];
 
             // Written as each request settles rather than once the chunk is
             // done, so a worker killed part way through keeps what it learned.
-            $write = static function(string $url, Verdict $verdict) use (
+            $write = function(string $url, Verdict $verdict) use (
                 $external,
                 $store,
+                $scanId,
                 &$written,
                 &$checked,
                 &$broken,
@@ -313,9 +321,14 @@ class ScanService extends Component
 
                 $store->recordVerdict($urlId, $verdict);
                 $checked++;
+                $isBroken = $verdict->status === UrlStatus::Broken;
 
-                if ($verdict->status === UrlStatus::Broken) {
+                if ($isBroken) {
                     $broken++;
+                }
+
+                if ($scanId !== null) {
+                    $this->recordCheckProgress($scanId, 1, $isBroken ? 1 : 0);
                 }
             };
 
@@ -328,10 +341,6 @@ class ScanService extends Component
             foreach ($verdicts as $url => $verdict) {
                 $write((string)$url, $verdict);
             }
-        }
-
-        if ($scanId !== null) {
-            $this->recordCheckProgress($scanId, $checked, $broken);
         }
 
         return $checked;
@@ -683,6 +692,12 @@ class ScanService extends Component
             'dateFinished' => Db::prepareDateForDb(DateTimeHelper::now()),
         ], ['id' => $scanId]);
 
+        // A single-entry or check-only run sees too little of a site to say what
+        // left its broken list.
+        if ($mode === ScanMode::Full || $mode === ScanMode::Incremental) {
+            LinkAudit::$plugin->getHistoryService()->recordScan($scanId, $this->siteIds($siteId));
+        }
+
         // Pruning changes what the badges count without a single verdict being
         // recorded, and a scan finishing is exactly when somebody looks at them.
         LinkAudit::$plugin->getReportService()->invalidateCounts();
@@ -715,6 +730,8 @@ class ScanService extends Component
                 ['<', 'dateCreated', Db::prepareDateForDb(DateTimeHelper::now()->modify("-$days days"))],
                 ['not', ['status' => self::_runningStatuses()]],
             ]);
+
+            LinkAudit::$plugin->getHistoryService()->prune($days);
         }
 
         Db::delete(HostRecord::tableName(), [
@@ -774,16 +791,41 @@ class ScanService extends Component
             ->innerJoin(['u' => UrlRecord::tableName()], '[[u.id]] = [[r.urlId]]')
             ->where(['r.siteId' => $siteId])
             ->andWhere(['or', ['r.elementId' => $elementId], ['r.ownerElementId' => $elementId]])
-            ->andWhere(['not', ['u.status' => UrlStatus::Ignored->value]])
             ->column();
+
+        return $this->recheckUrls(array_map('intval', $urlIds));
+    }
+
+    /**
+     * Queues a fresh check of the given URLs, outside any scan's schedule.
+     *
+     * Their next check is dragged into the past, which is what puts them back
+     * in front of the check phase, and a check-only run is queued for those
+     * rows alone. That run sends no notifications. Ignored URLs are left out:
+     * a decision somebody recorded is not undone by a recheck.
+     *
+     * @param int[] $urlIds The URL rows.
+     * @return int How many URLs will be asked again.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function recheckUrls(array $urlIds): int
+    {
+        if ($urlIds === []) {
+            return 0;
+        }
+
+        $urlIds = array_map('intval', (new Query())
+            ->select(['id'])
+            ->from([UrlRecord::tableName()])
+            ->where(['id' => $urlIds])
+            ->andWhere(['not', ['status' => UrlStatus::Ignored->value]])
+            ->column());
 
         if ($urlIds === []) {
             return 0;
         }
 
-        // Dragging the next check date into the past is what puts these back
-        // in front of the check phase, the same move the recheck-broken
-        // command makes, scoped to the one page.
         Db::update(
             UrlRecord::tableName(),
             ['nextCheckAfter' => Db::prepareDateForDb(DateTimeHelper::now()->modify('-1 minute'))],
@@ -791,7 +833,7 @@ class ScanService extends Component
             updateTimestamp: false,
         );
 
-        $this->startScan(ScanMode::CheckOnly, urlIds: array_map('intval', $urlIds), notify: false);
+        $this->startScan(ScanMode::CheckOnly, urlIds: $urlIds, notify: false);
 
         return count($urlIds);
     }
@@ -1238,6 +1280,8 @@ class ScanService extends Component
             $removed[$label] = $db->createCommand()->delete($table)->execute();
         }
 
+        LinkAudit::$plugin->getHistoryService()->clear();
+
         LinkAudit::$plugin->getReportService()->invalidateCounts();
 
         Craft::info(sprintf(
@@ -1392,6 +1436,8 @@ class ScanService extends Component
      * @param int|null $siteId The site to cover, or null for every site.
      * @param int[]|null $urlIds For a check-only run, only these URL rows.
      * @param bool $notify Whether finishing the run sends notifications.
+     * @param bool $recheckAll For a full run, ask about every address on the
+     *                         run's sites again, however recent its last answer.
      * @return ScanRecord The scan row.
      * @throws ScanInProgressException If a run that reads content was asked for
      *                                 while one is already going.
@@ -1403,6 +1449,7 @@ class ScanService extends Component
         ?int $siteId = null,
         ?array $urlIds = null,
         bool $notify = true,
+        bool $recheckAll = false,
     ): ScanRecord {
         if ($mode === ScanMode::Full || $mode === ScanMode::Incremental) {
             $running = $this->activeScanId();
@@ -1410,6 +1457,10 @@ class ScanService extends Component
             if ($running !== null) {
                 throw new ScanInProgressException($running);
             }
+        }
+
+        if ($recheckAll && $mode === ScanMode::Full) {
+            $this->_bringForwardSiteUrls($this->siteIds($siteId));
         }
 
         $scan = $this->_createScan($mode, $siteId);
@@ -1440,6 +1491,34 @@ class ScanService extends Component
     // =========================================================================
     // Private Methods
     // =========================================================================
+
+    /**
+     * Makes every address on the given sites due for a check now.
+     *
+     * The check phase only offers a row whose next check date has passed, so
+     * moving that date into the past is what makes a full run ask about an
+     * address it would otherwise have trusted. Ignored and unsafe rows keep
+     * their dates: one is a person's decision and the other is never requested.
+     *
+     * @param int[] $siteIds The sites whose addresses are brought forward.
+     * @return int How many rows were brought forward.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    private function _bringForwardSiteUrls(array $siteIds): int
+    {
+        if ($siteIds === []) {
+            return 0;
+        }
+
+        return Db::update(UrlRecord::tableName(), [
+            'nextCheckAfter' => Db::prepareDateForDb(DateTimeHelper::now()->modify('-1 minute')),
+        ], [
+            'and',
+            ['not', ['status' => [UrlStatus::Ignored->value, UrlStatus::Unsafe->value]]],
+            ['in', 'id', (new Query())->select(['urlId'])->distinct()->from([ReferenceRecord::tableName()])->where(['siteId' => $siteIds])],
+        ]);
+    }
 
     /**
      * Inserts a scan row.
@@ -1571,6 +1650,9 @@ class ScanService extends Component
      * the notification service swallows and logs its own delivery problems, and
      * anything else it might throw is caught for the same reason.
      *
+     * A scan that records history is also when a weekly summary falls due, so
+     * the summary carries numbers that were counted moments before.
+     *
      * @param array<string, mixed> $scan The scan that just finished.
      * @return void
      * @author John Henry Donovan <info@johnhenry.ie>
@@ -1578,19 +1660,33 @@ class ScanService extends Component
      */
     private function _notify(array $scan): void
     {
+        $mode = ScanMode::tryFrom((string)$scan['mode']);
+
         // A single-element read is not a moment to mail the content team: it is
         // one page re-read from the edit screen or a console command, not a
         // sweep of the site. The scans that broadcast are the ones that looked
         // at more than one thing, full, incremental and the check phases the
         // console runs.
-        if (ScanMode::tryFrom((string)$scan['mode']) === ScanMode::Single) {
+        if ($mode === ScanMode::Single) {
+            return;
+        }
+
+        $notifications = LinkAudit::$plugin->getNotificationService();
+
+        try {
+            $notifications->notifyScanComplete($scan);
+        } catch (Throwable $e) {
+            Craft::error("Could not report scan {$scan['id']}: {$e->getMessage()}", 'link-audit');
+        }
+
+        if ($mode !== ScanMode::Full && $mode !== ScanMode::Incremental) {
             return;
         }
 
         try {
-            LinkAudit::$plugin->getNotificationService()->notifyScanComplete($scan);
+            $notifications->sendDigestIfDue();
         } catch (Throwable $e) {
-            Craft::error("Could not report scan {$scan['id']}: {$e->getMessage()}", 'link-audit');
+            Craft::error("Could not send the weekly link summary: {$e->getMessage()}", 'link-audit');
         }
     }
 

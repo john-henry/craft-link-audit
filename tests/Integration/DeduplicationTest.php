@@ -116,9 +116,9 @@ it('records a URL that is never checked with the status it was given', function(
 it('stores a scheme far longer than http, and clips one longer than the column', function() {
     $store = LinkAudit::getInstance()->getUrlStore();
 
-    // Sixteen characters. The column used to hold eight, and a database in
-    // strict mode answers an overflow with an error rather than a truncation,
-    // which killed the extraction it happened in and every rescan after it.
+    // Sixteen characters. A database in strict mode answers an overflow with an
+    // error rather than a truncation, which kills the extraction it happens in
+    // and every rescan after it.
     $extension = linkAuditUrlRow(
         $store->upsert('chrome-extension://abcdefghijklmnop/options.html', false, null, UrlStatus::Ignored),
     );

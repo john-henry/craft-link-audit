@@ -169,6 +169,38 @@ describe('ReportService::topPages', function() {
     });
 });
 
+describe('ReportService::brokenPageCount', function() {
+    it('counts each page once, however many broken links it holds', function() {
+        $owner = ovElementId();
+        $block = ovElementId();
+
+        ovReference(ovUrl(), $block, ['ownerElementId' => $owner]);
+        ovReference(ovUrl(), $owner);
+        ovReference(ovUrl(), ovElementId());
+        ovReference(ovUrl(['status' => UrlStatus::Ok->value]), ovElementId());
+
+        expect(ovReport()->brokenPageCount($this->siteId))->toBe(2);
+    });
+});
+
+describe('ReportService::pagesToFix', function() {
+    it('names the first of each page’s broken links, worst page first', function() {
+        $worst = ovElementId();
+        ovReference(ovUrl(['url' => 'https://bad.example/one']), $worst);
+        ovReference(ovUrl(['url' => 'https://bad.example/two']), $worst);
+        ovReference(ovUrl(['url' => 'https://fine.example/', 'status' => UrlStatus::Ok->value]), $worst);
+        ovReference(ovUrl(['url' => 'https://bad.example/three']), ovElementId());
+
+        $pages = ovReport()->pagesToFix($this->siteId, linksPerPage: 1);
+
+        expect($pages)->toHaveCount(2)
+            ->and($pages[0]['elementId'])->toBe($worst)
+            ->and($pages[0]['total'])->toBe(2)
+            ->and($pages[0]['links'])->toHaveCount(1)
+            ->and($pages[0]['links'][0]['url'])->toBe('https://bad.example/one');
+    });
+});
+
 describe('ReportService::internalBrokenCount', function() {
     it('counts the broken URLs pointing at this installation, and no others', function() {
         ovReference(ovUrl(['isInternal' => true]), ovElementId());
@@ -226,7 +258,22 @@ describe('ReportService::topBrokenByPlaces', function() {
             ->and($top[0]['url'])->toBe('https://bad.example/everywhere')
             ->and($top[0]['label'])->toBe('https://bad.example/everywhere')
             ->and($top[0]['places'])->toBe(3)
+            ->and($top[0]['pages'])->toBe(3)
             ->and($top[1]['places'])->toBe(1);
+    });
+
+    // Two fields on one page holding the same address are two places but one
+    // page, and the Overview's hint about shared content counts pages.
+    it('counts the pages an address is on apart from its places', function() {
+        $url = ovUrl();
+        $page = ovElementId();
+        ovReference($url, $page, ['fieldHandle' => 'body']);
+        ovReference($url, $page, ['fieldHandle' => 'summary']);
+
+        $top = ovReport()->topBrokenByPlaces($this->siteId);
+
+        expect($top[0]['places'])->toBe(2)
+            ->and($top[0]['pages'])->toBe(1);
     });
 
     it('names a stand-in row by its target element rather than its storage key', function() {
@@ -262,11 +309,149 @@ describe('The overview screen', function() {
 
         $this->get('admin/link-audit')
             ->assertOk()
-            ->assertSee('Hosts giving the most trouble')
+            ->assertSee('Fix these pages first')
             ->assertSee('2 minutes');
     });
 
-    it('offers a starting point while anything is broken, and not otherwise', function() {
+    // The summary's counts belong to the last finished scan, so beside the
+    // running scan's own counts they would contradict it until it finishes.
+    it('leaves the summary out while a scan is running', function() {
+        ovReference(ovUrl(), ovElementId());
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 day')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime('-1 day')),
+        ]);
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Checking->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('id="link-audit-progress"', false)
+            ->assertDontSee('id="link-audit-summary"', false);
+    });
+
+    it('leaves the summary out while the first scan is running', function() {
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Extracting->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('id="link-audit-progress"', false)
+            ->assertDontSee('id="link-audit-summary"', false)
+            ->assertDontSee('id="link-audit-first-run"', false);
+    });
+
+    // A queued scan has counted nothing yet, and with no worker it can sit
+    // queued for up to an hour, so the last finished scan's summary stays.
+    it('keeps the summary while a scan is only queued', function() {
+        ovReference(ovUrl(), ovElementId());
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 day')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime('-1 day')),
+        ]);
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Queued->value,
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('id="link-audit-progress"', false)
+            ->assertSee('id="link-audit-summary"', false);
+    });
+
+    it('leaves the summary out while the first scan is only queued', function() {
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Queued->value,
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('id="link-audit-progress"', false)
+            ->assertDontSee('id="link-audit-summary"', false);
+    });
+
+    // An editor fixes a page, so each row names the page, a few of its broken
+    // links, and a button that opens it for editing.
+    it('lists the pages to fix, each with its broken links and an edit button', function() {
+        $page = UserFactory::factory()->create();
+        ovReference(ovUrl(['url' => 'https://bad.example/on-the-page']), (int)$page->id);
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('id="link-audit-fix-list"', false)
+            ->assertSee('https://bad.example/on-the-page')
+            ->assertSee('class="link-audit-fix-title" href="' . $page->getCpEditUrl() . '"', false)
+            ->assertDontSee('Edit page')
+            ->assertSee('broken link on 1 page')
+            ->assertSee('Fix broken links');
+    });
+
+    it('points out a broken link shared across many pages', function() {
+        $shared = ovUrl(['url' => 'https://bad.example/in-the-footer']);
+
+        foreach (range(1, 3) as $ignored) {
+            ovReference($shared, ovElementId());
+        }
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('One broken link is on 3 pages');
+    });
+
+    it('leaves out the pages list when nothing is broken', function() {
+        ovReference(ovUrl(['status' => UrlStatus::Ok->value]), ovElementId());
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertDontSee('id="link-audit-pages"', false)
+            ->assertDontSee('Fix broken links');
+    });
+
+    it('offers hints while anything is broken, and not otherwise', function() {
         $urlId = ovUrl(['isInternal' => true]);
         ovReference($urlId, ovElementId());
 
@@ -280,8 +465,8 @@ describe('The overview screen', function() {
 
         $this->get('admin/link-audit')
             ->assertOk()
-            ->assertSee('id="link-audit-start"', false)
-            ->assertSee('point at your own sites')
+            ->assertSee('id="link-audit-hints"', false)
+            ->assertSee('1 broken link points at your own sites')
             ->assertSee('internal=1', false);
 
         ovClearTables();
@@ -297,11 +482,10 @@ describe('The overview screen', function() {
 
         $this->get('admin/link-audit')
             ->assertOk()
-            ->assertDontSee('id="link-audit-start"');
+            ->assertDontSee('id="link-audit-hints"', false);
     });
 
-    // Every other count on the row is a link to the list behind it, and a number
-    // an editor cannot click is a number they cannot do anything about.
+    // A number an editor cannot click is a number they cannot do anything about.
     it('sends the No Answer count to its own list', function() {
         ovReference(ovUrl(['status' => UrlStatus::Unreachable->value]), ovElementId());
 
@@ -315,8 +499,127 @@ describe('The overview screen', function() {
 
         $this->get('admin/link-audit')
             ->assertOk()
-            ->assertSee('link-audit/no-answer', false)
-            ->assertSee('The pages these links point at have moved for good');
+            ->assertSee('link-audit/links/no-answer', false)
+            ->assertSee('data-figure="unreachable" data-count="1"', false);
+    });
+
+    // The broken count is set against everything that got an answer, so a large
+    // count on a large site reads in proportion, and an address still waiting for
+    // its first check is in neither number.
+    it('puts the broken count against every address that has been checked', function() {
+        $elementId = ovElementId();
+        ovReference(ovUrl(), $elementId);
+        ovReference(ovUrl(['status' => UrlStatus::Ok->value]), $elementId);
+        ovReference(ovUrl(['status' => UrlStatus::Ok->value]), $elementId);
+        ovReference(ovUrl(['status' => UrlStatus::Blocked->value]), $elementId);
+        ovReference(ovUrl(['status' => UrlStatus::Pending->value]), $elementId);
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('link-audit-headline-number">1</span>', false)
+            ->assertSee('4 links checked')
+            ->assertSee('data-figure="blocked" data-count="1"', false)
+            ->assertSee('data-figure="pending" data-count="1"', false);
+    });
+
+    // Every status keeps its place so the row reads the same scan to scan; an
+    // empty one is shown as a zero with nothing to click through to.
+    it('shows an empty status as a zero without a link', function() {
+        ovReference(ovUrl(), ovElementId());
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('link-audit-headline-number">1</span>', false)
+            ->assertSee('data-figure="permanentRedirect" data-count="0"', false)
+            ->assertSee('data-figure="unreachable" data-count="0"', false)
+            ->assertDontSee('link-audit/links/no-answer', false);
+    });
+
+    it('keeps the broken count when nothing is broken, and says so', function() {
+        ovReference(ovUrl(['status' => UrlStatus::Ok->value]), ovElementId());
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('class="link-audit-headline link-audit-headline--clear"', false)
+            ->assertSee('Nothing broken in this site’s content.');
+    });
+
+    // An incremental run reads a handful of entries and can still check
+    // thousands of addresses, because every stale verdict on the site comes due
+    // whatever content it sits in. Without the line the two numbers read as a
+    // fault.
+    it('explains why an incremental run checked more than it read', function() {
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Incremental->value,
+            'status' => ScanStatus::Complete->value,
+            'elementsScanned' => 510,
+            'urlsChecked' => 11397,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('It read only what was edited since the previous scan')
+            ->assertSee('after 24 hours')
+            ->assertSee('after 30 days');
+
+        ovClearTables();
+
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertDontSee('It read only what was edited since the previous scan')
+            ->assertSee('It read all the content, then checked only the addresses whose last result was out of date')
+            ->assertSee('All content');
+    });
+
+    it('explains a full scan that had nothing to check', function() {
+        Db::insert(ScanRecord::tableName(), [
+            'siteId' => $this->siteId,
+            'mode' => ScanMode::Full->value,
+            'status' => ScanStatus::Complete->value,
+            'elementsScanned' => 137,
+            'urlsChecked' => 0,
+            'dateStarted' => Db::prepareDateForDb(new DateTime('-1 minute')),
+            'dateFinished' => Db::prepareDateForDb(new DateTime()),
+        ]);
+
+        $this->get('admin/link-audit')
+            ->assertOk()
+            ->assertSee('Every address had a recent enough result, so none needed checking again.');
     });
 
     it('says so plainly when nothing has been scanned', function() {
@@ -336,7 +639,10 @@ describe('The overview screen', function() {
             ->assertDontSee('value="incremental"', false);
     });
 
-    it('drops the first-run steps and offers both scans once a scan has run', function() {
+    // Once a scan exists the everyday scan is the cheap one, so Scan what changed
+    // leads the scan buttons and the full scans sit in its menu. It stays grey:
+    // the one red button on the page is the way into fixing.
+    it('drops the first-run steps and leads with Scan what changed once a scan has run', function() {
         Db::insert(ScanRecord::tableName(), [
             'siteId' => $this->siteId,
             'mode' => ScanMode::Full->value,
@@ -345,9 +651,14 @@ describe('The overview screen', function() {
             'dateFinished' => Db::prepareDateForDb(new DateTime()),
         ]);
 
-        $this->get('admin/link-audit')
+        $html = $this->get('admin/link-audit')
             ->assertOk()
             ->assertDontSee('id="link-audit-first-run"', false)
-            ->assertSee('value="incremental"', false);
+            ->content;
+
+        expect($html)
+            ->toContain('class="btn" name="mode" value="incremental" id="link-audit-scan-primary"')
+            ->toContain('class="menu-item" form="link-audit-scan-actions" name="mode" value="full"')
+            ->toContain('class="menu-item" form="link-audit-scan-actions" name="mode" value="full-recheck"');
     });
 });

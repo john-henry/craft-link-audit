@@ -9,6 +9,7 @@ namespace johnhenry\linkaudit\helpers;
 use Craft;
 use craft\base\FieldInterface;
 use craft\fields\BaseRelationField;
+use craft\fields\ContentBlock;
 use craft\fields\Link;
 use craft\fields\Matrix;
 use craft\fields\PlainText;
@@ -73,6 +74,10 @@ class LinkFields
     public static function canHoldLinks(FieldInterface $field): bool
     {
         if (class_exists(HyperField::class) && $field instanceof HyperField) {
+            return true;
+        }
+
+        if (class_exists(ContentBlock::class) && $field instanceof ContentBlock) {
             return true;
         }
 

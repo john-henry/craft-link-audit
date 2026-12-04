@@ -89,7 +89,7 @@
 
     {{ forms.lightswitchField({
         label: 'Delete Unreferenced URLs'|t('link-audit'),
-        instructions: 'When a scan finishes, throw away URL rows nothing points at any more, so the table stays the size of your content rather than the size of everything your content has ever said.'|t('link-audit')
+        instructions: 'When a scan finishes, throw away URL rows nothing points at any more, so the table only holds what your content links to now.'|t('link-audit')
             ~ ' <span class="info">' ~ 'An author\'s decision to ignore a URL is kept either way: those live in their own table and survive the tidy up.'|t('link-audit') ~ '</span>',
         id: 'pruneOrphanUrls',
         name: 'settings[pruneOrphanUrls]',

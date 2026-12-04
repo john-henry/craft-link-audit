@@ -1,6 +1,6 @@
 {% extends 'link-audit/_layouts/status-page' %}
 
 {% set title = 'Broken'|t('link-audit') %}
-{% set selectedSubnavItem = 'broken' %}
-{% set blurb = 'The website answered each of these with a 404 or a 410, the codes for a page that is not there any more, or the link failed enough times in a row to be counted as gone. Anybody clicking one of them lands nowhere, so put the right address in or take the link out.'|t('link-audit') %}
+{% set blurb = 'Anybody clicking one of them lands nowhere. Put the right address in or take the link out.'|t('link-audit') %}
+{% set blurbInfo = 'The website answered with a 404 or a 410, the codes for a page that is not there any more, or the link failed enough times in a row to be counted as gone.'|t('link-audit') %}
 {% set emptyMessage = 'Nothing broken on this site. Long may it last.'|t('link-audit') %}

@@ -18,38 +18,31 @@
     }]|merge(crumbs) %}
 {% endif %}
 
-{% set tiles = [
+{% set checkedTotal = counts.ok + counts.broken + counts.redirect + counts.unreachable + counts.blocked + counts.unsafe %}
+
+{% set figures = [
     {
-        label: 'Broken'|t('link-audit'),
-        total: counts.broken,
-        colour: 'red',
-        url: cpUrl('link-audit/broken', { site: siteHandle }),
-    },
-    {
-        label: 'Permanent Redirects'|t('link-audit'),
+        key: 'permanentRedirect',
         total: counts.permanentRedirect,
-        colour: 'blue',
-        url: cpUrl('link-audit/redirects', { site: siteHandle, permanent: '1' }),
-        info: 'The pages these links point at have moved for good, and your content still carries the old addresses. The links still work, but they are worth updating.'|t('link-audit'),
+        label: 'Permanent Redirects'|t('link-audit'),
+        url: cpUrl('link-audit/links/redirects', { site: siteHandle, permanent: '1' }),
     },
     {
-        label: 'Unverifiable'|t('link-audit'),
+        key: 'blocked',
         total: counts.blocked,
-        colour: 'yellow',
-        url: cpUrl('link-audit/blocked', { site: siteHandle }),
-        info: 'These refused an automated check. LinkedIn and sites behind Cloudflare are the usual ones. They are most likely grand in a real browser, so they are never counted as broken.'|t('link-audit'),
+        label: 'Unverifiable'|t('link-audit'),
+        url: cpUrl('link-audit/links/blocked', { site: siteHandle }),
     },
     {
-        label: 'No Answer'|t('link-audit'),
+        key: 'unreachable',
         total: counts.unreachable,
-        colour: 'orange',
-        url: cpUrl('link-audit/no-answer', { site: siteHandle }),
-        info: 'These did not answer when last checked: a server that was down, or an address that would not resolve. They are retried on their own, and one that keeps failing is called Broken after a few failures in a row.'|t('link-audit'),
+        label: 'No Answer'|t('link-audit'),
+        url: cpUrl('link-audit/links/no-answer', { site: siteHandle }),
     },
     {
-        label: 'Working'|t('link-audit'),
-        total: counts.ok,
-        colour: 'green',
+        key: 'pending',
+        total: counts.pending,
+        label: 'Not Checked Yet'|t('link-audit'),
         url: null,
     },
 ] %}
@@ -61,16 +54,34 @@
             {{ actionInput('link-audit/scans/start') }}
             {{ redirectInput('link-audit?site=' ~ siteHandle) }}
             {{ forms.hidden({ name: 'siteId', value: siteId }) }}
-            {% if latestScan is not null %}
-                <button type="submit" class="btn" name="mode" value="incremental">
-                    <span class="label">{{ 'Scan what changed'|t('link-audit') }}</span>
-                    <div class="spinner spinner-absolute"></div>
-                </button>
-            {% endif %}
-            <button type="submit" class="btn submit" name="mode" value="full">
-                <span class="label">{{ 'Run full scan'|t('link-audit') }}</span>
-                <div class="spinner spinner-absolute"></div>
-            </button>
+            <div class="btngroup{% if latestScan is null %} submit{% endif %}">
+                {% if latestScan is not null %}
+                    <button type="submit" class="btn" name="mode" value="incremental" id="link-audit-scan-primary">
+                        <span class="label">{{ 'Scan what changed'|t('link-audit') }}</span>
+                        <div class="spinner spinner-absolute"></div>
+                    </button>
+                    <button type="button" class="btn menubtn" aria-label="{{ 'More ways to scan'|t('link-audit') }}" aria-controls="link-audit-scan-menu" data-disclosure-trigger></button>
+                    <div id="link-audit-scan-menu" class="menu menu--disclosure">
+                        <ul>
+                            <li>
+                                <button type="submit" class="menu-item" form="link-audit-scan-actions" name="mode" value="full">
+                                    <span class="menu-item-label">{{ 'Run full scan'|t('link-audit') }}</span>
+                                </button>
+                            </li>
+                            <li>
+                                <button type="submit" class="menu-item" form="link-audit-scan-actions" name="mode" value="full-recheck">
+                                    <span class="menu-item-label">{{ 'Run full scan and check every link again'|t('link-audit') }}</span>
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+                {% else %}
+                    <button type="submit" class="btn submit" name="mode" value="full" id="link-audit-scan-primary">
+                        <span class="label">{{ 'Run full scan'|t('link-audit') }}</span>
+                        <div class="spinner spinner-absolute"></div>
+                    </button>
+                {% endif %}
+            </div>
         </form>
 
         {% js %}
@@ -97,9 +108,15 @@
 
                 busy = true;
 
-                if (event.submitter) {
-                    event.submitter.classList.add('loading');
-                    event.submitter.setAttribute('aria-busy', 'true');
+                // A menu item has no spinner and the menu closes on click, so the
+                // primary button shows the wait for whichever scan was picked.
+                var spinning = event.submitter && event.submitter.classList.contains('menu-item')
+                    ? document.getElementById('link-audit-scan-primary')
+                    : event.submitter;
+
+                if (spinning) {
+                    spinning.classList.add('loading');
+                    spinning.setAttribute('aria-busy', 'true');
                 }
             });
         })();
@@ -107,17 +124,18 @@
     {% endif %}
 {% endblock %}
 
-{% block content %}
+{% block main %}
+<div class="content-grid__main" id="link-audit-overview">
     {% css %}
-    :is(#link-audit-start, #link-audit-first-run) .link-audit-steps { list-style: none; margin: var(--s) 0 0 0; padding: 0; counter-reset: la-step; }
-    :is(#link-audit-start, #link-audit-first-run) .link-audit-steps > li {
+    #link-audit-first-run .link-audit-steps { list-style: none; margin: var(--s) 0 0 0; padding: 0; counter-reset: la-step; }
+    #link-audit-first-run .link-audit-steps > li {
         counter-increment: la-step;
         display: flex;
         gap: var(--m);
         padding-block: var(--m);
         border-block-start: 1px solid var(--border-hairline);
     }
-    :is(#link-audit-start, #link-audit-first-run) .link-audit-steps > li::before {
+    #link-audit-first-run .link-audit-steps > li::before {
         content: counter(la-step);
         flex: none;
         display: flex;
@@ -131,26 +149,25 @@
         font-weight: 600;
         font-variant-numeric: tabular-nums;
     }
-    :is(#link-audit-start, #link-audit-first-run) .link-audit-steps .link-audit-start-body { flex: 1; min-width: 0; }
-    :is(#link-audit-start, #link-audit-first-run) .link-audit-steps .link-audit-start-body > a:first-child,
-    :is(#link-audit-start, #link-audit-first-run) .link-audit-steps .link-audit-start-body > strong:first-child { font-weight: 600; }
-    :is(#link-audit-start, #link-audit-first-run) .link-audit-steps .link-audit-start-body > p { margin-block: 2px 0; }
-    :is(#link-audit-start, #link-audit-first-run) .link-audit-steps-footer {
+    #link-audit-first-run .link-audit-steps .link-audit-start-body { flex: 1; min-width: 0; }
+    #link-audit-first-run .link-audit-steps .link-audit-start-body > a:first-child,
+    #link-audit-first-run .link-audit-steps .link-audit-start-body > strong:first-child { font-weight: 600; }
+    #link-audit-first-run .link-audit-steps .link-audit-start-body > p { margin-block: 2px 0; }
+    #link-audit-first-run .link-audit-steps-footer {
         margin-block: 0;
         padding-block-start: var(--m);
         border-block-start: 1px solid var(--border-hairline);
     }
+    #link-audit-first-run .link-audit-steps-footer a[data-icon] { display: inline-flex; align-items: center; gap: 6px; }
     {% endcss %}
 
     {% if runningScan %}
         {% css %}
         #link-audit-progress td[data-progress] { font-variant-numeric: tabular-nums; }
         #link-audit-progress th[scope="row"] { width: 220px; }
-        #content #link-audit-progress,
         #link-audit-progress {
             --pane-bg: var(--notice-background);
             --pane-border: 1px solid var(--notice-border-color);
-            --secondary-pane-bg: var(--notice-background);
             background-color: var(--notice-background);
             border: 1px solid var(--notice-border-color);
             border-inline-start: 4px solid var(--notice-color);
@@ -168,10 +185,11 @@
                 <span class="spinner" aria-hidden="true"></span>
             </h2>
             <p class="light">
-                {{ 'It works through the content first, then the URLs. The counts below update as it goes.'|t('link-audit') }}
+                {{ 'It reads the content first, then checks the URLs. The counts below update as it goes.'|t('link-audit') }}
             </p>
+            <div id="link-audit-progress-announcer" class="visually-hidden" role="status" aria-live="polite"></div>
             <table class="data fullwidth">
-                <tbody aria-live="polite">
+                <tbody>
                     <tr>
                         <th scope="row">{{ 'Stage'|t('link-audit') }}</th>
                         <td data-progress="statusLabel">{{ runningScanStatus }}</td>
@@ -192,7 +210,7 @@
             </table>
             {% if canRunScans %}
                 <form method="post" accept-charset="UTF-8" id="link-audit-cancel-scan"
-                      data-confirm="{{ 'Stop the scan? Everything it has already checked stays on the report, and the content it never reached is read by the next scan.'|t('link-audit') }}">
+                      data-confirm="{{ 'Stop the scan? What it has checked stays on the report, and the next scan reads any content this one didn’t reach.'|t('link-audit') }}">
                     {{ csrfInput() }}
                     {{ actionInput('link-audit/scans/cancel') }}
                     {{ redirectInput('link-audit?site=' ~ siteHandle) }}
@@ -243,8 +261,18 @@
             }
 
             var endpoint = '{{ actionUrl('link-audit/scans/status')|e('js') }}';
+            var announcer = document.getElementById('link-audit-progress-announcer');
+            var lastStage = '{{ runningScanStatus|e('js') }}';
 
+            // Only a change of stage is announced. The counts move on every
+            // poll, and a live region over them would talk over the reader
+            // every five seconds.
             function paint(scan) {
+                if (announcer && scan.statusLabel && scan.statusLabel !== lastStage) {
+                    lastStage = scan.statusLabel;
+                    announcer.textContent = scan.statusLabel;
+                }
+
                 Object.keys(scan).forEach(function(key) {
                     var cell = container.querySelector('[data-progress="' + key + '"]');
 
@@ -286,266 +314,404 @@
         <div class="pane" id="link-audit-first-run">
             <h2>{{ 'Getting started'|t('link-audit') }}</h2>
             <p class="light">
-                {{ 'Nothing has been scanned yet. Run a scan and every link in your content gets pulled out, checked once, and reported here.'|t('link-audit') }}
+                {{ 'Nothing has been scanned yet. A scan reads the links in your content and checks each address once.'|t('link-audit') }}
             </p>
             <ol class="link-audit-steps">
                 <li>
                     <div class="link-audit-start-body">
                         <strong>{{ 'Run a full scan'|t('link-audit') }}</strong>
                         {% if canRunScans %}
-                            <p class="light">{{ 'Press Run full scan at the top of this page. The first one reads everything, so it is the long one. After that, Scan what changed only reads what has been edited since.'|t('link-audit') }}</p>
+                            <p class="light">{{ 'Press Run full scan at the top of the page. The first scan reads everything, so it takes the longest. After that, use Scan what changed, which reads only what was edited since.'|t('link-audit') }}</p>
                         {% else %}
-                            <p class="light">{{ 'Your account is not allowed to run scans, so ask somebody who is to start the first one.'|t('link-audit') }}</p>
+                            <p class="light">{{ 'Your account can’t run scans. Ask someone who can to start the first one.'|t('link-audit') }}</p>
                         {% endif %}
                     </div>
                 </li>
                 <li>
                     <div class="link-audit-start-body">
                         <strong>{{ 'Leave it to the queue'|t('link-audit') }}</strong>
-                        <p class="light">{{ 'The scan runs in the background, so there is no need to stay on this page. Its progress shows here while it runs. If nothing has moved after a few minutes, check that the queue is running.'|t('link-audit') }}</p>
+                        <p class="light">{{ 'The scan runs in the background, so you can leave this page. Its progress shows here while it runs. If nothing moves after a few minutes, check that the queue is running.'|t('link-audit') }}</p>
                     </div>
                 </li>
                 <li>
                     <div class="link-audit-start-body">
-                        <strong>{{ 'Work from the top of the report'|t('link-audit') }}</strong>
-                        <p class="light">{{ 'When the scan finishes, the counts fill in and a Where to start pane lists what to fix first. Click any address to see every page carrying it, with an Edit link that opens the page at the very link.'|t('link-audit') }}</p>
+                        <strong>{{ 'Fix what it finds'|t('link-audit') }}</strong>
+                        <p class="light">{{ 'When the scan finishes, this page lists the pages to fix first. Open one and its Link Audit panel takes you to each broken link.'|t('link-audit') }}</p>
                     </div>
                 </li>
             </ol>
             <p class="light link-audit-steps-footer">
-                <a href="https://johnhenry.ie/plugins/link-audit/docs/getting-started/using-the-dashboard" target="_blank" rel="noopener" data-icon="external">{{ 'Read the guide to the Overview, with a short video walkthrough'|t('link-audit') }}</a>
+                <a href="https://johnhenry.ie/plugins/link-audit/docs/getting-started/quick-start" target="_blank" rel="noopener" data-icon="external">{{ 'Read the Quick Start, with a short video walkthrough'|t('link-audit') }}</a>
             </p>
         </div>
     {% else %}
         {% css %}
-        .link-audit-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; }
-        .link-audit-tiles .info { width: 1.25em; }
-        .link-audit-tile {
-            position: relative;
-            background: var(--pane-bg, var(--white));
-            border: 1px solid var(--border-hairline);
-            border-radius: var(--large-border-radius);
-        }
-        .link-audit-tile > a, .link-audit-tile > .link-audit-tile-body { display: block; padding: var(--m) var(--l); }
-        .link-audit-tile--linked:hover { border-color: var(--dark-hairline-color); }
-        .link-audit-tile > a:hover { text-decoration: none; }
-        .link-audit-tile-count { font-size: 28px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
-        .link-audit-tile-count--red { color: var(--red-600); }
-        .link-audit-tile-count--blue { color: var(--blue-600); }
-        .link-audit-tile-count--yellow { color: var(--amber-600); }
-        .link-audit-tile-count--orange { color: var(--orange-600); }
-        .link-audit-tile-count--green { color: var(--teal-600); }
-        .link-audit-tile > .info,
-        .link-audit-tile > .infoicon-container { position: absolute; top: var(--m); inset-inline-end: var(--m); }
-        #link-audit-last-scan th[scope="row"] { width: 220px; }
-        #link-audit-worst { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; margin-block: 14px; }
-        #link-audit-worst > .pane { margin-block: 0; }
-        @media (max-width: 900px) { #link-audit-worst { grid-template-columns: 1fr; } }
-        #link-audit-worst td.rightalign, #link-audit-last-scan td { font-variant-numeric: tabular-nums; }
+        #link-audit-summary .link-audit-headline-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--m) var(--xl); }
+        #link-audit-summary .link-audit-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--xs) var(--s); margin: 0; }
+        #link-audit-summary .link-audit-headline-number { font-size: 2.5rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; color: var(--red-700); }
+        #link-audit-summary .link-audit-headline--clear .link-audit-headline-number { color: var(--fg-success); }
+        #link-audit-summary .link-audit-headline-label { font-size: 1.125rem; font-weight: 600; }
+        #link-audit-summary .link-audit-headline-note { display: flex; align-items: center; gap: var(--xs); margin-block: var(--xs) 0; }
+        #link-audit-summary .link-audit-figures { list-style: none; display: flex; flex-wrap: wrap; gap: var(--m) var(--xl); margin: var(--l) 0 0; padding: 0; }
+        #link-audit-summary .link-audit-figures > li > * { display: flex; flex-direction: column; gap: 2px; }
+        #link-audit-summary .link-audit-figures a:hover { text-decoration: none; }
+        #link-audit-summary .link-audit-figures a:hover .link-audit-figure-value { text-decoration: underline; }
+        #link-audit-summary .link-audit-figure-label { font-size: 12px; color: var(--light-text-color); }
+        #link-audit-summary .link-audit-figure-value { font-size: 20px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+        #link-audit-summary .link-audit-figures span .link-audit-figure-value { color: var(--light-text-color); font-weight: 400; }
+        #link-audit-last-scan { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--xs) var(--xl); margin-block-start: var(--l); padding-block-start: var(--m); border-block-start: 1px solid var(--border-hairline); }
+        #link-audit-last-scan > p { flex-basis: 100%; margin: 0; }
+        #link-audit-last-scan .link-audit-meta { display: flex; flex-wrap: wrap; gap: var(--xs) 0; margin: 0; font-variant-numeric: tabular-nums; }
+        #link-audit-last-scan .link-audit-meta > div + div::before { content: '·'; margin-inline: var(--s); color: var(--light-text-color); }
+        #link-audit-last-scan .link-audit-meta dt { display: inline; color: var(--light-text-color); }
+        #link-audit-last-scan .link-audit-meta dd { display: inline; margin: 0 0 0 var(--xs); }
+        #link-audit-last-scan details[open] { flex-basis: 100%; }
+        #link-audit-last-scan summary { width: fit-content; color: var(--link-color); cursor: pointer; }
+        #link-audit-last-scan details[open] > summary { margin-block-end: var(--s); }
+        #link-audit-last-scan details .link-audit-meta > div + div::before { content: none; }
+        #link-audit-last-scan details .link-audit-meta { gap: var(--xs) var(--xl); }
+        #link-audit-last-scan .link-audit-last-scan-note { max-width: 70ch; margin-block: var(--s) 0; }
+        #link-audit-pages .link-audit-pages-intro { display: flex; align-items: center; gap: var(--xs); }
+        #link-audit-fix-list { list-style: none; margin: var(--m) 0 0; padding: 0; }
+        #link-audit-fix-list > li { padding-block: var(--m); border-block-start: 1px solid var(--border-hairline); }
+        #link-audit-fix-list .link-audit-fix-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s); }
+        #link-audit-fix-list .link-audit-fix-title { font-weight: 600; color: var(--text-color); }
+        #link-audit-fix-list a.link-audit-fix-title:hover { text-decoration: underline; }
+        #link-audit-fix-list .link-audit-fix-count { color: var(--red-700); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        #link-audit-fix-list .link-audit-fix-links { list-style: none; margin: var(--s) 0 0; padding: 0 0 0 var(--m); border-inline-start: 2px solid var(--red-100); }
+        #link-audit-fix-list .link-audit-fix-links > li { overflow-wrap: anywhere; font-size: 13px; }
+        #link-audit-fix-list .link-audit-fix-links a { display: inline-block; min-height: 24px; padding-block: 2px; font-size: 13px; }
+        #link-audit-pages .link-audit-pages-more { margin-block: 0; padding-block-start: var(--m); border-block-start: 1px solid var(--border-hairline); }
+        #link-audit-hints { margin-block-start: var(--m); padding-block-start: var(--m); border-block-start: 1px solid var(--border-hairline); }
+        #link-audit-hints h3 { margin-block-end: var(--s); }
+        #link-audit-hints ul { max-width: 70ch; margin: 0; padding-inline-start: var(--l); list-style: disc; }
+        #link-audit-hints li + li { margin-block-start: var(--s); }
+        #link-audit-hints .link-audit-hint-link { display: block; overflow-wrap: anywhere; }
+        #link-audit-causes .link-audit-causes-footer { max-width: 70ch; margin-block: var(--l) 0; }
         {% endcss %}
-        <div class="link-audit-tiles">
-            {% for tile in tiles %}
-                {% set tileInner %}
-                    <div class="link-audit-tile-count link-audit-tile-count--{{ tile.colour }}">{{ tile.total }}</div>
-                    <div class="light">{{ tile.label }}</div>
-                {% endset %}
-                <div class="link-audit-tile {{ tile.url ? 'link-audit-tile--linked' }}">
-                    {% if tile.url %}
-                        <a href="{{ tile.url }}">{{ tileInner }}</a>
-                    {% else %}
-                        <div class="link-audit-tile-body">{{ tileInner }}</div>
-                    {% endif %}
-                    {% if tile.info is defined and tile.info %}
-                        <span class="info">{{ tile.info }}</span>
-                    {% endif %}
-                </div>
-            {% endfor %}
-        </div>
-
-        {% if whereToStart %}
-            {% css %}
-            #link-audit-start table { margin-block-start: var(--s); }
-            #link-audit-start table td { border-block-start: 1px solid var(--border-hairline); padding-block: var(--s); }
-            #link-audit-start table td:first-child { overflow-wrap: anywhere; }
-            #link-audit-start td.rightalign { font-variant-numeric: tabular-nums; white-space: nowrap; }
-            {% endcss %}
-            <div class="pane" id="link-audit-start">
-                <h2>{{ 'Where to start'|t('link-audit') }}</h2>
-                <p class="light">
-                    {{ 'There is no need to work through a list this size from the top. Start with these and it comes down quicker.'|t('link-audit') }}
-                </p>
-                <ol class="link-audit-steps">
-                    {% if whereToStart.internalBroken > 0 %}
-                        <li>
-                            <div class="link-audit-start-body">
-                                <a href="{{ cpUrl('link-audit/broken', { site: siteHandle, internal: '1' }) }}">
-                                    {{ '{count} broken links point at your own sites'|t('link-audit', { count: whereToStart.internalBroken }) }}</a>
-                                <p class="light">{{ 'Those are yours to fix without waiting on anybody else, and every one has been confirmed by your own server.'|t('link-audit') }}</p>
-                            </div>
-                        </li>
-                    {% endif %}
-                    {% if whereToStart.topByPlaces|length %}
-                        <li>
-                            <div class="link-audit-start-body">
-                                <a href="{{ cpUrl('link-audit/broken', { site: siteHandle }) }}">
-                                    {{ 'Clear {total} places with {count} fixes'|t('link-audit', {
-                                        count: whereToStart.topByPlaces|length,
-                                        total: whereToStart.topByPlacesTotal,
-                                    }) }}</a>
-                                <p class="light">{{ 'The addresses below sit in the most places, so these few fixes clear more of the report than anything else on it.'|t('link-audit') }}</p>
-                                <table class="data fullwidth">
-                                    <tbody>
-                                        {% for row in whereToStart.topByPlaces %}
-                                            <tr>
-                                                <td>
-                                                    <a href="{{ cpUrl('link-audit/url', { hash: row.urlHash, site: siteHandle }) }}" translate="no">
-                                                        {{ row.label|length > 70 ? row.label|slice(0, 69) ~ '…' : row.label }}
-                                                    </a>
-                                                </td>
-                                                <td class="rightalign">{{ '{count, plural, one{# place} other{# places}}'|t('link-audit', { count: row.places }) }}</td>
-                                            </tr>
-                                        {% endfor %}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </li>
-                    {% endif %}
-                    {% if whereToStart.recentlyBroken > 0 %}
-                        <li>
-                            <div class="link-audit-start-body">
-                                <a href="{{ cpUrl('link-audit/broken', { site: siteHandle }) }}">
-                                    {{ '{count} of the broken links were still working a week ago'|t('link-audit', { count: whereToStart.recentlyBroken }) }}</a>
-                                <p class="light">{{ 'These broke recently, so whatever changed is still fresh in somebody\'s mind.'|t('link-audit') }}</p>
-                            </div>
-                        </li>
-                    {% endif %}
-                    {% if whereToStart.firstSeenBroken > 0 %}
-                        <li>
-                            <div class="link-audit-start-body">
-                                <a href="{{ cpUrl('link-audit/broken', { site: siteHandle }) }}">
-                                    {{ '{count} of the broken links were seen for the first time by the last scan'|t('link-audit', { count: whereToStart.firstSeenBroken }) }}</a>
-                                <p class="light">{{ 'Brand new to the report, from content just added or a source just switched on, so the author is likely still about.'|t('link-audit') }}</p>
-                            </div>
-                        </li>
-                    {% endif %}
-                </ol>
-                <p class="light link-audit-steps-footer">
-                    {{ 'You can leave the rest for now: Unverifiable and the temporary redirects need nothing from you, and the permanent redirects will keep for a quieter week.'|t('link-audit') }}
-                </p>
-            </div>
-        {% endif %}
-
-        {% if latestScan %}
-            {% set lastScanStopped = latestScan.status == 'cancelled' %}
-            <div class="pane" id="link-audit-last-scan">
-                <h2>{{ 'Last scan'|t('link-audit') }}</h2>
-                {% if lastScanStopped %}
-                    <p class="light">{{ 'This run was stopped before it finished. The counts cover what it got through.'|t('link-audit') }}</p>
-                {% endif %}
-                <table class="data fullwidth">
-                    <tbody>
-                        <tr>
-                            <th scope="row">{{ lastScanStopped ? 'Stopped'|t('link-audit') : 'Finished'|t('link-audit') }}</th>
-                            <td>
-                                {% if latestScan.dateFinished %}
-                                    {{ latestScan.dateFinished|datetime('short') }}
-                                {% else %}
-                                    {{ 'Unknown'|t('link-audit') }}
-                                {% endif %}
-                            </td>
-                        </tr>
-                        <tr>
-                            <th scope="row">{{ 'Kind'|t('link-audit') }}</th>
-                            <td>{{ latestScanMode }}</td>
-                        </tr>
-                        <tr>
-                            <th scope="row">{{ 'Took'|t('link-audit') }}</th>
-                            <td>
-                                {% if latestScan.durationSeconds is not null %}
-                                    {{ latestScan.durationSeconds|duration }}
-                                {% else %}
-                                    {{ 'Unknown'|t('link-audit') }}
-                                {% endif %}
-                            </td>
-                        </tr>
-                        <tr>
-                            <th scope="row">{{ 'Content Items Read'|t('link-audit') }}</th>
-                            <td>{{ latestScan.elementsScanned }}</td>
-                        </tr>
-                        <tr>
-                            <th scope="row">{{ 'URLs Checked'|t('link-audit') }}</th>
-                            <td>{{ latestScan.urlsChecked }}</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        {% endif %}
-        <div id="link-audit-worst">
-            <div class="pane">
-                <h2>{{ 'Hosts giving the most trouble'|t('link-audit') }}</h2>
-                {% if topHosts|length %}
-                    <table class="data fullwidth">
-                        <thead>
-                            <tr>
-                                <th scope="col">{{ 'Host'|t('link-audit') }}</th>
-                                <th scope="col" class="rightalign">{{ 'Broken Links'|t('link-audit') }}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for host in topHosts %}
-                                <tr>
-                                    <td>
-                                        <a href="{{ cpUrl('link-audit/broken', { site: siteHandle, host: host.host }) }}" translate="no">
-                                            {{ host.host }}
-                                        </a>
-                                    </td>
-                                    <td class="rightalign">{{ host.total }}</td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
+        {% if not runningScan or (runningScan.status == 'queued' and latestScan is not null) %}
+            <div class="pane" id="link-audit-summary">
+                {% if counts.broken > 0 %}
+                    <div class="link-audit-headline-row">
+                        <div>
+                            <p class="link-audit-headline">
+                                <span class="link-audit-headline-number">{{ counts.broken|number }}</span>
+                                <span class="link-audit-headline-label">{{ '{count, plural, =1{broken link} other{broken links}} on {pages, plural, =1{# page} other{# pages}}'|t('link-audit', {
+                                    count: counts.broken,
+                                    pages: brokenPageCount,
+                                }) }}</span>
+                            </p>
+                            <p class="light link-audit-headline-note">
+                                {{ '{total} links checked.'|t('link-audit', { total: checkedTotal|number }) }}
+                                <span class="info">{{ 'A link on several pages counts once, so a broken link in a footer on 300 pages counts as one.'|t('link-audit') }}</span>
+                            </p>
+                        </div>
+                        <a class="btn submit" href="{{ cpUrl('link-audit/links/broken', { site: siteHandle }) }}">{{ 'Fix broken links'|t('link-audit') }}</a>
+                    </div>
                 {% else %}
-                    <p class="light">{{ 'Nothing broken on this site, so no host is to blame.'|t('link-audit') }}</p>
+                    <p class="link-audit-headline link-audit-headline--clear">
+                        <span class="link-audit-headline-number">0</span>
+                        <span class="link-audit-headline-label">{{ '{count, plural, =1{broken link} other{broken links}}'|t('link-audit', { count: 0 }) }}</span>
+                    </p>
+                    <p class="light link-audit-headline-note">{{ 'Nothing broken in this site’s content. {total} links checked.'|t('link-audit', { total: checkedTotal|number }) }}</p>
+                {% endif %}
+
+                <ul class="link-audit-figures">
+                    {% for figure in figures %}
+                        <li data-figure="{{ figure.key }}" data-count="{{ figure.total }}">
+                            {% if figure.total > 0 and figure.url %}
+                                <a href="{{ figure.url }}">
+                                    <span class="link-audit-figure-label">{{ figure.label }}</span>
+                                    <span class="link-audit-figure-value">{{ figure.total|number }}</span>
+                                </a>
+                            {% else %}
+                                <span>
+                                    <span class="link-audit-figure-label">{{ figure.label }}</span>
+                                    <span class="link-audit-figure-value">{{ figure.total|number }}</span>
+                                </span>
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+
+                {% if latestScan %}
+                    {% set lastScanStopped = latestScan.status == 'cancelled' %}
+                    <div id="link-audit-last-scan">
+                        {% if lastScanStopped %}
+                            <p class="light">{{ 'This scan was stopped before it finished. The numbers cover what it got through.'|t('link-audit') }}</p>
+                        {% endif %}
+                        <dl class="link-audit-meta">
+                            <div>
+                                <dt>{{ 'Last scan'|t('link-audit') }}</dt>
+                                <dd>{{ latestScanMode }}</dd>
+                            </div>
+                            <div>
+                                <dt>{{ lastScanStopped ? 'Stopped'|t('link-audit') : 'Finished'|t('link-audit') }}</dt>
+                                <dd>{{ latestScan.dateFinished ? latestScan.dateFinished|timestamp('short', withPreposition=true) : 'Unknown'|t('link-audit') }}</dd>
+                            </div>
+                            <div>
+                                <dt>{{ 'Took'|t('link-audit') }}</dt>
+                                <dd>{{ latestScan.durationSeconds is not null ? latestScan.durationSeconds|duration : 'Unknown'|t('link-audit') }}</dd>
+                            </div>
+                        </dl>
+                        <details>
+                            <summary>{{ 'What it read and checked'|t('link-audit') }}</summary>
+                            <dl class="link-audit-meta">
+                                <div>
+                                    <dt>{{ 'Content Items Read'|t('link-audit') }}</dt>
+                                    <dd>{{ latestScan.elementsScanned|number }}</dd>
+                                </div>
+                                <div>
+                                    <dt>{{ 'URLs Checked'|t('link-audit') }}</dt>
+                                    <dd>{{ latestScan.urlsChecked|number }}</dd>
+                                </div>
+                            </dl>
+                            <p class="light link-audit-last-scan-note">
+                                {% if latestScan.mode == 'incremental' %}
+                                    {{ 'It read only what was edited since the previous scan, and rechecked any address whose result was out of date: broken links after {hours, plural, =1{an hour} other{# hours}}, working links after {days, plural, =1{a day} other{# days}}.'|t('link-audit', {
+                                        hours: brokenRecheckHours,
+                                        days: okTtlDays,
+                                    }) }}
+                                {% else %}
+                                    {{ 'It read all the content, then checked only the addresses whose last result was out of date: broken links after {hours, plural, =1{an hour} other{# hours}}, working links after {days, plural, =1{a day} other{# days}}.'|t('link-audit', {
+                                        hours: brokenRecheckHours,
+                                        days: okTtlDays,
+                                    }) }}
+                                {% endif %}
+                                {% if latestScan.urlsChecked == 0 and not lastScanStopped %}
+                                    {{ 'Every address had a recent enough result, so none needed checking again.'|t('link-audit') }}
+                                {% endif %}
+                            </p>
+                        </details>
+                    </div>
                 {% endif %}
             </div>
+        {% endif %}
 
-            <div class="pane">
-                <h2>{{ 'Pages carrying the most broken links'|t('link-audit') }}</h2>
-                {% if topPages|length %}
+        {% if pagesToFix|length %}
+            <div class="pane" id="link-audit-pages">
+                <h2>{{ 'Fix these pages first'|t('link-audit') }}</h2>
+                <p class="light link-audit-pages-intro">
+                    {{ 'The pages with the most broken links.'|t('link-audit') }}
+                    <span class="info">{{ 'Open a page and the Link Audit panel beside its content lists each broken link and takes you to it.'|t('link-audit') }}</span>
+                </p>
+                <ol id="link-audit-fix-list">
+                    {% for page in pagesToFix %}
+                        {% set editUrl = page.element ? page.element.getCpEditUrl() : null %}
+                        <li>
+                            <div class="link-audit-fix-page">
+                                <div class="link-audit-fix-head">
+                                    {% if page.hidden %}
+                                        <span class="light">{{ 'A page you can’t view'|t('link-audit') }}</span>
+                                    {% elseif page.element and editUrl %}
+                                        <a class="link-audit-fix-title" href="{{ editUrl }}">{{ page.element.uiLabel }}</a>
+                                    {% elseif page.element %}
+                                        <span class="link-audit-fix-title">{{ page.element.uiLabel }}</span>
+                                    {% else %}
+                                        <span class="light">{{ 'Gone'|t('link-audit') }}</span>
+                                    {% endif %}
+                                    <span class="link-audit-fix-count">{{ '{count, plural, =1{# broken link} other{# broken links}}'|t('link-audit', { count: page.total }) }}</span>
+                                </div>
+                                {% if page.links|length %}
+                                    <ul class="link-audit-fix-links">
+                                        {% for link in page.links %}
+                                            <li>
+                                                <a href="{{ cpUrl('link-audit/url', { hash: link.urlHash, site: siteHandle }) }}" aria-label="{{ link.label }}" translate="no">{{ link.shortLabel }}</a>
+                                            </li>
+                                        {% endfor %}
+                                        {% if page.total > page.links|length %}
+                                            <li class="light">{{ 'and {count} more'|t('link-audit', { count: page.total - page.links|length }) }}</li>
+                                        {% endif %}
+                                    </ul>
+                                {% endif %}
+                            </div>
+                        </li>
+                    {% endfor %}
+                </ol>
+                {% if brokenPageCount > pagesToFix|length %}
+                    <p class="light link-audit-pages-more">
+                        {{ '{count, plural, =1{# more page has} other{# more pages have}} broken links.'|t('link-audit', { count: brokenPageCount - pagesToFix|length }) }}
+                        <a href="{{ cpUrl('link-audit/links/broken', { site: siteHandle }) }}">{{ 'See every broken link'|t('link-audit') }}</a>
+                    </p>
+                {% endif %}
+            </div>
+        {% endif %}
+
+        {% if brokenCauses|length %}
+            {% css %}
+            #link-audit-causes > ul { list-style: none; margin: 0; padding: 0; }
+            #link-audit-causes > ul > li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--xs) var(--xl); padding-block: var(--s); border-block-start: 1px solid var(--border-hairline); }
+            #link-audit-causes > ul > li:first-child { border-block-start: 0; padding-block-start: 0; }
+            #link-audit-causes .link-audit-cause-label { font-weight: 600; }
+            #link-audit-causes .link-audit-cause-step { margin: 2px 0 0; }
+            #link-audit-causes .link-audit-cause-count { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+            @media (max-width: 600px) { #link-audit-causes > ul > li { flex-direction: column; } }
+            {% endcss %}
+            <div class="pane" id="link-audit-causes">
+                <h2>{{ 'Why they broke'|t('link-audit') }}</h2>
+                <ul>
+                    {% for row in brokenCauses %}
+                        <li data-cause="{{ row.cause.value }}" data-count="{{ row.total }}">
+                            <div>
+                                <span class="link-audit-cause-label">{{ row.cause.label() }}</span>
+                                <p class="light link-audit-cause-step">{{ row.cause.nextStep() }}</p>
+                            </div>
+                            <a class="link-audit-cause-count" href="{{ cpUrl('link-audit/links/broken', { site: siteHandle, cause: row.cause.value }) }}">
+                                {{ '{count, plural, =1{# link} other{# links}}'|t('link-audit', { count: row.total }) }}<span class="visually-hidden">: {{ row.cause.label() }}</span>
+                            </a>
+                        </li>
+                    {% endfor %}
+                </ul>
+
+                {% set hintItems = [
+                    hints.sharedLink ? {
+                        text: 'One broken link is on {count} pages. It’s probably in shared content like a footer, so one fix may clear them all.'|t('link-audit', { count: hints.sharedLink.pages }),
+                        linkText: hints.sharedLink.label,
+                        url: cpUrl('link-audit/url', { hash: hints.sharedLink.urlHash, site: siteHandle }),
+                        address: true,
+                    } : null,
+                    hints.internalBroken > 0 ? {
+                        text: '{count, plural, =1{# broken link points} other{# broken links point}} at your own sites, so you can fix {count, plural, =1{it} other{them}} without waiting on anyone.'|t('link-audit', { count: hints.internalBroken }),
+                        linkText: 'Show links to your own sites'|t('link-audit'),
+                        url: cpUrl('link-audit/links/broken', { site: siteHandle, internal: '1' }),
+                        address: false,
+                    } : null,
+                    hints.topHost ? {
+                        text: '{count} broken links go to {host}. When every link to one site fails, it has usually moved, and one fix may cover them all.'|t('link-audit', {
+                            count: hints.topHost.total,
+                            host: hints.topHost.host,
+                        }),
+                        linkText: 'Show links to {host}'|t('link-audit', { host: hints.topHost.host }),
+                        url: cpUrl('link-audit/links/broken', { site: siteHandle, host: hints.topHost.host }),
+                        address: false,
+                    } : null,
+                    hints.recentlyBroken > 0 ? {
+                        text: '{count, plural, =1{# link was} other{# links were}} still working a week ago, so whatever broke {count, plural, =1{it} other{them}} is recent.'|t('link-audit', { count: hints.recentlyBroken }),
+                    } : null,
+                    hints.firstSeenBroken > 0 ? {
+                        text: '{count, plural, =1{# broken link} other{# broken links}} turned up for the first time in the last scan, usually from new content.'|t('link-audit', { count: hints.firstSeenBroken }),
+                    } : null,
+                ]|filter(item => item) %}
+
+                {% if hintItems|length %}
+                    <div id="link-audit-hints">
+                        <h3>{{ 'Also worth knowing'|t('link-audit') }}</h3>
+                        <ul>
+                            {% for item in hintItems %}
+                                <li>
+                                    {{ item.text }}
+                                    {% if item.url ?? false %}
+                                        <a class="link-audit-hint-link" href="{{ item.url }}"{% if item.address %} translate="no"{% endif %}>{{ item.linkText }}</a>
+                                    {% endif %}
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                {% endif %}
+
+                <p class="light link-audit-causes-footer">
+                    {{ 'Links that couldn’t be checked automatically and temporary redirects need nothing from you.'|t('link-audit') }}
+                </p>
+            </div>
+        {% endif %}
+
+        {% if history|length %}
+            {% set latestChange = history|first %}
+            {% set showHistoryTable = history|length >= 3 %}
+            {% css %}
+            #link-audit-history td, #link-audit-history th.rightalign { font-variant-numeric: tabular-nums; }
+            #link-audit-history .link-audit-history-scroll { overflow-x: auto; }
+            #link-audit-history .link-audit-trend { margin: var(--m) 0; }
+            #link-audit-history .link-audit-trend svg { display: block; width: 100%; height: 64px; overflow: visible; }
+            #link-audit-history .link-audit-trend-line { fill: none; stroke: var(--red-600); stroke-width: 2; stroke-linejoin: round; }
+            #link-audit-history .link-audit-trend-base { stroke: var(--border-hairline); stroke-width: 1; }
+            #link-audit-history .link-audit-trend figcaption { margin-block-start: var(--xs); }
+            #link-audit-history .link-audit-fixed-heading { margin-block-start: var(--l); }
+            #link-audit-history .link-audit-fixed-list li { display: flex; gap: var(--s); justify-content: space-between; padding-block: 4px; border-block-start: 1px solid var(--border-hairline); }
+            #link-audit-history .link-audit-fixed-list li > span:first-child { overflow-wrap: anywhere; }
+            {% endcss %}
+            <div class="pane" id="link-audit-history">
+                <h2>{{ 'History'|t('link-audit') }}</h2>
+                {% if history|length > 1 %}
+                    <p>{{ 'Since the scan before: {new, plural, =0{nothing new broke} one{# link broke} other{# links broke}}, and {fixed, plural, =0{none were fixed} one{# was fixed} other{# were fixed}}.'|t('link-audit', {
+                        new: latestChange.new,
+                        fixed: latestChange.fixed,
+                    }) }}</p>
+                {% else %}
+                    <p class="light">{{ 'History starts with this scan. The next one will show which links broke and which were fixed in between.'|t('link-audit') }}</p>
+                {% endif %}
+                {% if trend|length >= 3 and min(trend|column('broken')) == max(trend|column('broken')) %}
+                    <p class="light">{{ 'Broken links have stayed at {count} over the last {scans} scans.'|t('link-audit', {
+                        count: (trend|first).broken|number,
+                        scans: trend|length,
+                    }) }}</p>
+                {% elseif trend|length >= 3 %}
+                    {% set trendMax = max(trend|column('broken')|merge([1])) %}
+                    {% set trendStep = 600 / (trend|length - 1) %}
+                    {% set trendPoints = [] %}
+                    {% for row in trend %}
+                        {% set trendPoints = trendPoints|merge([(loop.index0 * trendStep)|round(1) ~ ',' ~ (60 - row.broken / trendMax * 52)|round(1)]) %}
+                    {% endfor %}
+                    <figure class="link-audit-trend">
+                        <svg viewBox="0 0 600 64" preserveAspectRatio="none" role="img" aria-labelledby="link-audit-trend-caption">
+                            <line class="link-audit-trend-base" x1="0" y1="60" x2="600" y2="60" vector-effect="non-scaling-stroke"></line>
+                            <polyline class="link-audit-trend-line" points="{{ trendPoints|join(' ') }}" vector-effect="non-scaling-stroke"></polyline>
+                        </svg>
+                        <figcaption class="light" id="link-audit-trend-caption">{{ 'Broken links over the last {count} scans, from {first} to {last}.'|t('link-audit', {
+                            count: trend|length,
+                            first: (trend|first).broken|number,
+                            last: (trend|last).broken|number,
+                        }) }}</figcaption>
+                    </figure>
+                {% endif %}
+                {% if showHistoryTable %}
+                <div class="link-audit-history-scroll" role="region" tabindex="0" aria-label="{{ 'Scan history'|t('link-audit') }}">
                     <table class="data fullwidth">
                         <thead>
                             <tr>
-                                <th scope="col">{{ 'Page'|t('link-audit') }}</th>
-                                <th scope="col" class="rightalign">{{ 'Broken Links'|t('link-audit') }}</th>
+                                <th scope="col">{{ 'Scan'|t('link-audit') }}</th>
+                                <th scope="col">{{ 'Kind'|t('link-audit') }}</th>
+                                <th scope="col" class="rightalign">{{ 'Broken'|t('link-audit') }}</th>
+                                <th scope="col" class="rightalign">{{ 'New'|t('link-audit') }}</th>
+                                <th scope="col" class="rightalign">{{ 'Fixed'|t('link-audit') }}</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {% for page in topPages %}
+                            {% for row in history %}
                                 <tr>
                                     <td>
-                                        {% if page.hidden ?? false %}
-                                            <span class="light">{{ 'A page you can’t view'|t('link-audit') }}</span>
-                                        {% elseif page.element %}
-                                            {% set editUrl = page.element.getCpEditUrl() %}
-                                            {% if editUrl %}
-                                                <a href="{{ editUrl }}">{{ page.element.uiLabel }}</a>
-                                            {% else %}
-                                                {{ page.element.uiLabel }}
-                                            {% endif %}
+                                        <time datetime="{{ row.date|atom }}" title="{{ row.date|datetime('short') }}">{{ row.date|timestamp('short') }}</time>
+                                    </td>
+                                    <td>
+                                        {% if row.mode %}
+                                            {{ row.mode.label() }}
                                         {% else %}
-                                            <span class="light">{{ 'Gone'|t('link-audit') }}</span>
+                                            <span class="light" aria-hidden="true">—</span>
+                                            <span class="visually-hidden">{{ 'Unknown'|t('link-audit') }}</span>
                                         {% endif %}
                                     </td>
-                                    <td class="rightalign">{{ page.total }}</td>
+                                    <td class="rightalign">{{ row.broken|number }}</td>
+                                    <td class="rightalign">{{ row.new|number }}</td>
+                                    <td class="rightalign">{{ row.fixed|number }}</td>
                                 </tr>
                             {% endfor %}
                         </tbody>
                     </table>
-                {% else %}
-                    <p class="light">{{ 'No page on this site is carrying a broken link.'|t('link-audit') }}</p>
+                </div>
+                {% endif %}
+                {% if recentlyFixed|length %}
+                    <h3 class="link-audit-fixed-heading">{{ 'Recently fixed'|t('link-audit') }}</h3>
+                    <ul class="link-audit-fixed-list">
+                        {% for item in recentlyFixed %}
+                            <li>
+                                <span translate="no">{{ item.url|length > 80 ? item.url|slice(0, 79) ~ '…' : item.url }}</span>
+                                <time class="light" datetime="{{ item.date|atom }}">{{ item.date|timestamp('short') }}</time>
+                            </li>
+                        {% endfor %}
+                    </ul>
                 {% endif %}
             </div>
-        </div>
-
+        {% endif %}
     {% endif %}
+</div>
 {% endblock %}

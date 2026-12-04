@@ -25,12 +25,12 @@ use yii\web\NotFoundHttpException;
 use yii\web\Response;
 
 /**
- * The list screens, and the detail page behind each row.
+ * The Links screen, and the detail page behind each row.
  *
- * One verdict per screen, and one endpoint feeding all of them. The screens
- * differ in the verdict they fix and the sentence at the top explaining what
- * that verdict means; everything else, including the paging, the sorting and the
- * filters, is the same question with a different value in it.
+ * One screen with a list per verdict, and one endpoint feeding all of them. The
+ * lists differ in the verdict they fix and the sentence at the top explaining
+ * what that verdict means; everything else, including the paging, the sorting
+ * and the filters, is the same question with a different value in it.
  *
  * @author John Henry Donovan <info@johnhenry.ie>
  * @since 1.0.0
@@ -57,6 +57,17 @@ class UrlsController extends BaseController
     private const _MAX_PER_PAGE = 200;
 
     /**
+     * @var array<string, UrlStatus> The verdict lists on the Links screen, by
+     * the key in their URL. Ignored is listed too, but is not a verdict query.
+     */
+    private const _LISTS = [
+        'broken' => UrlStatus::Broken,
+        'redirects' => UrlStatus::Redirect,
+        'blocked' => UrlStatus::Blocked,
+        'no-answer' => UrlStatus::Unreachable,
+    ];
+
+    /**
      * @var string Matches the documentation link a cURL failure carries on the
      * end of it, whichever of the two hosts libcurl's own text is using.
      */
@@ -70,36 +81,6 @@ class UrlsController extends BaseController
     // =========================================================================
     // Public Methods
     // =========================================================================
-
-    /**
-     * The unverifiable list: URLs that refused an automated request.
-     *
-     * @return Response The rendered page.
-     * @throws ForbiddenHttpException If the user may not read the reports.
-     * @throws InvalidConfigException If a service or the site cannot be
-     *                                resolved.
-     * @author John Henry Donovan <info@johnhenry.ie>
-     * @since 1.0.0
-     */
-    public function actionBlocked(): Response
-    {
-        return $this->_list(UrlStatus::Blocked, 'link-audit/blocked');
-    }
-
-    /**
-     * The broken list.
-     *
-     * @return Response The rendered page.
-     * @throws ForbiddenHttpException If the user may not read the reports.
-     * @throws InvalidConfigException If a service or the site cannot be
-     *                                resolved.
-     * @author John Henry Donovan <info@johnhenry.ie>
-     * @since 1.0.0
-     */
-    public function actionBroken(): Response
-    {
-        return $this->_list(UrlStatus::Broken, 'link-audit/broken');
-    }
 
     /**
      * One URL: its verdict, and everywhere it appears.
@@ -129,10 +110,24 @@ class UrlsController extends BaseController
         $this->requireReadableUrl((int)$url['id']);
 
         $site = $this->requestedSite();
-        $siteIds = $this->allowedSiteIds();
         $status = UrlStatus::tryFrom((string)$url['status']) ?? UrlStatus::Pending;
         $identity = Craft::$app->getUser()->getIdentity();
-        $referenceCount = $report->referenceCount((int)$url['id'], $siteIds);
+
+        // The places follow the site switcher like every other report screen.
+        // The verdict and an ignore are shared by every site, though, so the
+        // other sites' places are still counted, for the page to say where
+        // else the same URL turns up.
+        $countsBySite = $report->referenceCountsBySite((int)$url['id'], $this->allowedSiteIds());
+        $referenceCount = $countsBySite[(int)$site->id] ?? 0;
+        $otherSites = [];
+
+        foreach ($this->allowedSites() as $allowedSite) {
+            $total = $countsBySite[(int)$allowedSite->id] ?? 0;
+
+            if ((int)$allowedSite->id !== (int)$site->id && $total > 0) {
+                $otherSites[] = ['site' => $allowedSite, 'total' => $total];
+            }
+        }
 
         foreach (['dateFirstSeen', 'dateLastChecked', 'dateLastOk', 'dateLastBroken'] as $column) {
             $url[$column] = $this->_toDate($url[$column]);
@@ -145,9 +140,6 @@ class UrlsController extends BaseController
         $url['message'] = $this->_plainMessage($rawMessage);
 
         return $this->renderTemplate('link-audit/url', [
-            // Set here rather than in the template: which list this URL belongs
-            // to depends on the verdict it is carrying.
-            'selectedSubnavItem' => $this->_subnavItemFor($status),
             'canRunScans' => Craft::$app->getUser()->checkPermission(self::PERMISSION_RUN_SCANS),
             'canManageIgnores' => Craft::$app->getUser()->checkPermission(self::PERMISSION_MANAGE_IGNORES),
             'isIgnored' => $status === UrlStatus::Ignored,
@@ -160,85 +152,67 @@ class UrlsController extends BaseController
             'statusLabel' => $status->label(),
             'statusColour' => $status->colour(),
             'reasonLabel' => Verdict::reasonLabel($url['reason'] !== null ? (string)$url['reason'] : null),
+            'nextStep' => Verdict::nextStep(
+                $status,
+                $url['httpStatus'] !== null ? (int)$url['httpStatus'] : null,
+                $url['redirectPermanent'] !== null ? (bool)$url['redirectPermanent'] : null,
+                $url['reason'] !== null ? (string)$url['reason'] : null,
+            ),
             'codeTitle' => Verdict::httpStatusLabel($url['httpStatus'] !== null ? (int)$url['httpStatus'] : null),
             'redirectCodeTitle' => Verdict::httpStatusLabel($url['redirectStatus'] !== null ? (int)$url['redirectStatus'] : null),
             'rawMessage' => $rawMessage !== '' && $rawMessage !== $url['message'] ? $rawMessage : null,
-            'references' => $report->references((int)$url['id'], $siteIds, $identity),
+            'references' => $report->references((int)$url['id'], [(int)$site->id], $identity),
             'referenceCount' => $referenceCount,
+            'otherSites' => $otherSites,
             'referencesShown' => min($referenceCount, ReportService::MAX_REFERENCES),
             'sourceOptions' => $report->sourceOptions(),
         ]);
     }
 
     /**
-     * The ignored list: URLs somebody decided not to report any more.
+     * Sends an address from before the lists shared one screen to the list it
+     * now lives on, filters and all, so bookmarks and links in old emails
+     * still land.
      *
-     * Rendered whole rather than through the table endpoint the verdict lists
-     * use. A dismissal is a deliberate act, so there are never thousands of
-     * them, and a plain table can carry the note and the restore button without
-     * any of the paging machinery.
+     * @param string $list The list's key.
+     * @return Response The permanent redirect.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    public function actionLegacyList(string $list): Response
+    {
+        $params = $this->request->getQueryParams();
+        unset($params[Craft::$app->getConfig()->getGeneral()->pathParam], $params['list']);
+
+        return $this->redirect(UrlHelper::cpUrl('link-audit/links/' . $list, $params), 301);
+    }
+
+    /**
+     * The Links screen: one list per verdict, picked from the source list
+     * down the side.
      *
+     * @param string $list The list's key. Broken when none is given.
      * @return Response The rendered page.
      * @throws ForbiddenHttpException If the user may not read the reports.
      * @throws InvalidConfigException If a service or the site cannot be
      *                                resolved.
+     * @throws NotFoundHttpException If there is no list with that key.
      * @author John Henry Donovan <info@johnhenry.ie>
      * @since 1.0.0
      */
-    public function actionIgnored(): Response
+    public function actionLinks(string $list = 'broken'): Response
     {
-        $site = $this->requestedSite();
-        $rows = LinkAudit::$plugin->getIgnoreService()->ignoredUrls(siteIds: $this->allowedSiteIds());
-
-        $report = LinkAudit::$plugin->getReportService();
-
-        foreach ($rows as $i => $row) {
-            $rows[$i]['dateIgnored'] = $this->_toDate($row['dateIgnored']);
-            $rows[$i]['detailUrl'] = $row['url'] !== null
-                ? UrlHelper::cpUrl('link-audit/url', ['hash' => (string)$row['urlHash']])
-                : null;
-            $rows[$i]['label'] = $row['url'] !== null
-                ? $report->urlLabel((string)$row['url'], (int)$site->id)
-                : null;
+        if ($list === 'ignored') {
+            return $this->_ignored();
         }
 
-        return $this->renderTemplate('link-audit/ignored', [
-            'site' => $site,
-            'siteHandle' => $site->handle,
-            'sites' => $this->allowedSites(),
-            'canManageIgnores' => Craft::$app->getUser()->checkPermission(self::PERMISSION_MANAGE_IGNORES),
-            'rows' => $rows,
-        ]);
-    }
+        $status = self::_LISTS[$list] ?? null;
 
-    /**
-     * The no answer list: URLs that did not answer when they were last asked.
-     *
-     * @return Response The rendered page.
-     * @throws ForbiddenHttpException If the user may not read the reports.
-     * @throws InvalidConfigException If a service or the site cannot be
-     *                                resolved.
-     * @author John Henry Donovan <info@johnhenry.ie>
-     * @since 1.0.0
-     */
-    public function actionNoAnswer(): Response
-    {
-        return $this->_list(UrlStatus::Unreachable, 'link-audit/no-answer');
-    }
+        if ($status === null) {
+            throw new NotFoundHttpException(Craft::t('link-audit', 'There is no list by that name.'));
+        }
 
-    /**
-     * The redirects list.
-     *
-     * @return Response The rendered page.
-     * @throws ForbiddenHttpException If the user may not read the reports.
-     * @throws InvalidConfigException If a service or the site cannot be
-     *                                resolved.
-     * @author John Henry Donovan <info@johnhenry.ie>
-     * @since 1.0.0
-     */
-    public function actionRedirects(): Response
-    {
-        return $this->_list(UrlStatus::Redirect, 'link-audit/redirects');
+        return $this->_list($status, $list);
     }
 
     /**
@@ -319,19 +293,97 @@ class UrlsController extends BaseController
         };
         $direction = $this->request->getParam('sort.0.direction') === 'asc' ? SORT_ASC : SORT_DESC;
 
-        $result = LinkAudit::$plugin->getReportService()
-            ->urlTable($status, $siteId, $filters, $page, $perPage, $sort, $direction);
+        $report = LinkAudit::$plugin->getReportService();
+        $result = $report->urlTable($status, $siteId, $filters, $page, $perPage, $sort, $direction);
+        $places = $report->placeSamples(
+            array_map(static fn(array $row): int => (int)$row['id'], $result['rows']),
+            $siteId,
+            Craft::$app->getUser()->getIdentity(),
+        );
 
         return $this->asJson([
             'success' => true,
             'pagination' => AdminTable::paginationLinks($page, $result['total'], $perPage),
-            'data' => array_map(fn(array $row): array => $this->_row($row, $siteId), $result['rows']),
+            'data' => array_map(
+                fn(array $row): array => $this->_row($row, $siteId, $places[(int)$row['id']] ?? null),
+                $result['rows'],
+            ),
         ]);
     }
 
     // =========================================================================
     // Private Methods
     // =========================================================================
+
+    /**
+     * The ignored list: URLs somebody decided not to report any more.
+     *
+     * Rendered whole rather than through the table endpoint the verdict lists
+     * use. A dismissal is a deliberate act, so there are never thousands of
+     * them, and a plain table can carry the note and the restore button without
+     * any of the paging machinery.
+     *
+     * @return Response The rendered page.
+     * @throws ForbiddenHttpException If the user may not read the reports.
+     * @throws InvalidConfigException If a service or the site cannot be
+     *                                resolved.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    private function _ignored(): Response
+    {
+        $site = $this->requestedSite();
+        $rows = LinkAudit::$plugin->getIgnoreService()->ignoredUrls(siteIds: $this->allowedSiteIds());
+
+        $report = LinkAudit::$plugin->getReportService();
+
+        foreach ($rows as $i => $row) {
+            $rows[$i]['dateIgnored'] = $this->_toDate($row['dateIgnored']);
+            $rows[$i]['detailUrl'] = $row['url'] !== null
+                ? UrlHelper::cpUrl('link-audit/url', ['hash' => (string)$row['urlHash']])
+                : null;
+            $rows[$i]['label'] = $row['url'] !== null
+                ? $report->urlLabel((string)$row['url'], (int)$site->id)
+                : null;
+        }
+
+        $this->registerJsTranslations();
+
+        return $this->renderTemplate('link-audit/ignored', [
+            'list' => 'ignored',
+            'listCounts' => $this->_listCounts((int)$site->id),
+            'site' => $site,
+            'siteHandle' => $site->handle,
+            'sites' => $this->allowedSites(),
+            'canManageIgnores' => Craft::$app->getUser()->checkPermission(self::PERMISSION_MANAGE_IGNORES),
+            'rows' => $rows,
+        ]);
+    }
+
+    /**
+     * How many rows each list holds on a site, for the counts beside the
+     * sources.
+     *
+     * Read from the cache the navigation badge uses, so the two never
+     * disagree.
+     *
+     * @param int $siteId The site being read.
+     * @return array<string, int> Counts keyed by list.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.0
+     */
+    private function _listCounts(int $siteId): array
+    {
+        $counts = LinkAudit::$plugin->getReportService()->cachedVerdictCounts($siteId);
+
+        return [
+            'broken' => (int)($counts[UrlStatus::Broken->value] ?? 0),
+            'redirects' => (int)($counts[UrlStatus::Redirect->value] ?? 0),
+            'blocked' => (int)($counts[UrlStatus::Blocked->value] ?? 0),
+            'no-answer' => (int)($counts[UrlStatus::Unreachable->value] ?? 0),
+            'ignored' => (int)($counts['dismissed'] ?? 0),
+        ];
+    }
 
     /**
      * A stored date, formatted for the reader.
@@ -384,7 +436,7 @@ class UrlsController extends BaseController
      * Renders one of the list screens.
      *
      * @param UrlStatus $status The verdict the screen lists.
-     * @param string $template The template to render.
+     * @param string $list The list's key, which is also its template's name.
      * @return Response The rendered page.
      * @throws ForbiddenHttpException If the user may not read the reports.
      * @throws InvalidConfigException If a service or the site cannot be
@@ -392,7 +444,7 @@ class UrlsController extends BaseController
      * @author John Henry Donovan <info@johnhenry.ie>
      * @since 1.0.0
      */
-    private function _list(UrlStatus $status, string $template): Response
+    private function _list(UrlStatus $status, string $list): Response
     {
         $report = LinkAudit::$plugin->getReportService();
         $site = $this->requestedSite();
@@ -402,7 +454,9 @@ class UrlsController extends BaseController
 
         $this->registerJsTranslations();
 
-        return $this->renderTemplate($template, [
+        return $this->renderTemplate('link-audit/' . $list, [
+            'list' => $list,
+            'listCounts' => $this->_listCounts($siteId),
             'canRecheck' => $user->checkPermission(self::PERMISSION_RUN_SCANS),
             'canIgnore' => $user->checkPermission(self::PERMISSION_MANAGE_IGNORES),
             'site' => $site,
@@ -414,6 +468,7 @@ class UrlsController extends BaseController
             'hostOptions' => $report->hostOptions($status, $siteId),
             'elementTypeOptions' => $report->elementTypeOptions($status, $siteId),
             'sourceOptions' => $report->sourceOptions(),
+            'causeOptions' => $status === UrlStatus::Broken ? $report->causeOptions($siteId) : [],
             'perPage' => self::PER_PAGE,
             // Counted up front, without the filters, so the empty state only
             // appears when the site genuinely has nothing with this verdict.
@@ -468,20 +523,23 @@ class UrlsController extends BaseController
      * @param array<string, mixed> $row The row from the report service.
      * @param int $siteId The site the table is being read on, for the label a
      *                    stand-in row borrows from its target element.
+     * @param array{pages: int, named: array<int, array{label: string, editUrl: string|null}>, hidden: int}|null $places
+     *        The first few pages carrying the URL, or null when none were found.
      * @return array<string, mixed> The row for the table.
      * @author John Henry Donovan <info@johnhenry.ie>
      * @since 1.0.0
      */
-    private function _row(array $row, int $siteId): array
+    private function _row(array $row, int $siteId, ?array $places = null): array
     {
         $status = UrlStatus::tryFrom((string)$row['status']) ?? UrlStatus::Pending;
         $url = (string)$row['url'];
+        $label = LinkAudit::$plugin->getReportService()->urlLabel($url, $siteId);
 
         return [
             'id' => (int)$row['id'],
             'url' => [
                 'full' => $url,
-                'label' => LinkAudit::$plugin->getReportService()->urlLabel($url, $siteId),
+                'label' => $label,
                 'detailUrl' => UrlHelper::cpUrl('link-audit/url', ['hash' => (string)$row['urlHash']]),
                 'openable' => $this->_isOpenable($row),
                 // Stand-in rows for element links hold an internal marker, not
@@ -503,14 +561,19 @@ class UrlsController extends BaseController
                 'redirectTitle' => Verdict::httpStatusLabel($row['redirectStatus'] !== null ? (int)$row['redirectStatus'] : null),
             ],
             'host' => (string)$row['host'],
-            'refs' => (int)$row['refCount'],
+            'refs' => [
+                'count' => (int)$row['refCount'],
+                'named' => $places['named'] ?? [],
+                'more' => $places !== null ? $places['pages'] - count($places['named']) : 0,
+                'detailUrl' => UrlHelper::cpUrl('link-audit/url', ['hash' => (string)$row['urlHash']]),
+            ],
             'checked' => $this->_formatDate($row['dateLastChecked']),
             'redirect' => [
                 'finalUrl' => $row['finalUrl'] !== null ? (string)$row['finalUrl'] : null,
                 'permanent' => $row['redirectPermanent'] !== null ? (bool)$row['redirectPermanent'] : null,
                 'hops' => (int)$row['redirectCount'],
             ],
-            'actions' => $this->_rowActions((string)$row['urlHash']),
+            'actions' => $this->_rowActions((string)$row['urlHash'], $label ?: $url),
         ];
     }
 
@@ -522,13 +585,17 @@ class UrlsController extends BaseController
      * server would refuse has no business being drawn, and hiding it in
      * JavaScript only hides it.
      *
+     * The label travels with the actions because the table hands each column
+     * callback its own value only, and the buttons name the row they act on.
+     *
      * @param string $hash The sha1 of the normalised URL.
+     * @param string $label What the row shows for the URL.
      * @return array<string, mixed>|null What they may do, or null when the answer
      *                                   is nothing.
      * @author John Henry Donovan <info@johnhenry.ie>
      * @since 1.0.0
      */
-    private function _rowActions(string $hash): ?array
+    private function _rowActions(string $hash, string $label): ?array
     {
         $user = Craft::$app->getUser();
         $recheck = $user->checkPermission(self::PERMISSION_RUN_SCANS);
@@ -540,28 +607,10 @@ class UrlsController extends BaseController
 
         return [
             'hash' => $hash,
+            'label' => $label,
             'recheck' => $recheck,
             'ignore' => $ignore,
         ];
-    }
-
-    /**
-     * Which list a verdict belongs to, so the detail page lights up the subnav
-     * item the reader arrived through.
-     *
-     * @param UrlStatus $status The verdict.
-     * @return string The subnav item key.
-     * @author John Henry Donovan <info@johnhenry.ie>
-     * @since 1.0.0
-     */
-    private function _subnavItemFor(UrlStatus $status): string
-    {
-        return match ($status) {
-            UrlStatus::Redirect => 'redirects',
-            UrlStatus::Blocked => 'blocked',
-            UrlStatus::Unreachable => 'no-answer',
-            default => 'broken',
-        };
     }
 
     /**

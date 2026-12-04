@@ -99,3 +99,13 @@ uses()->beforeEach(function() {
     // test's dismissal would still be quieting a URL in the next.
     LinkAudit::getInstance()->getIgnoreService()->flush();
 })->in('Integration');
+
+// craft-pest exports the debug toolbar's log target after every test, and that
+// target holds every message since the process started, so each export
+// re-serialises the whole run. Nothing here benchmarks.
+uses()->beforeEach(function() {
+    if (\craft\debug\Module::getInstance() !== null) {
+        unset(\Craft::$app->getLog()->targets['debug']);
+        \craft\debug\Module::setInstance(null);
+    }
+})->in('Integration');

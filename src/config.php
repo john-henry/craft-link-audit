@@ -20,8 +20,9 @@
 return [
     // Scanning
     // -------------------------------------------------------------------------
-    // Element type classes to scan. null scans every native type that can carry
-    // links, e.g. ['craft\elements\Entry', 'craft\elements\Category'].
+    // Element type classes to scan. null scans the default set: entries,
+    // categories, tags, global sets, and Commerce products and variants when
+    // Commerce is installed. e.g. ['craft\elements\Entry', 'craft\elements\Category'].
     // 'scannedElementTypes' => null,
 
     // Record relation fields (Entries, Assets, Categories, Users) as references.
@@ -149,6 +150,7 @@ return [
     // 'notifySlackWebhookUrl' => '$LINK_AUDIT_SLACK_WEBHOOK',
     // 'notifyOnNewBroken' => true,
     // 'notifyBrokenThreshold' => 1,
+    // 'notifyDigestEnabled' => false,
 
     // Schedule
     // -------------------------------------------------------------------------

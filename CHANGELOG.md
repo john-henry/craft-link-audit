@@ -1,5 +1,34 @@
 # Release Notes for Link Audit
 
+## 1.0.0 - 2026-12-04
+
+### Added
+- AI agents connected to Craft's MCP server, on Craft 5.12 and later, can read the link report.
+- The Overview keeps a History of each scan: what broke, what was fixed, and a chart of the broken count.
+- The Overview lists the pages to fix first and sorts the broken links by why they broke.
+- The Broken list can be filtered by why the link broke.
+- A Weekly Summary setting sends each site's broken, new and fixed counts by email or Slack.
+- Links can be checked again, ignored or restored in bulk from the lists.
+- Run full scan can check every link again, however recently it was checked.
+- The lists name the first pages carrying each link.
+
+### Changed
+- Broken, Redirects, Unverifiable, No Answer and Ignored are now one Links screen, at `link-audit/links/<list>`. Old addresses redirect there.
+- The Overview, the lists, each URL's page and the Broken Links widget have been redesigned.
+- A URL's page lists the places on the selected site, and names any other site carrying the same link.
+- Scan what changed is the main scan button once a scan has run, with Run full scan in the menu beside it.
+
+### Fixed
+- Links inside Content Block fields are now scanned, and their Edit links land on the field.
+- Edit links to a broken link inside a Matrix field shown as cards now land on that entry.
+- Finding a broken link in rich text or a Link field now puts the cursor on it and highlights the field.
+- A route with a slash in a parameter pattern, like `<slug:[^/]+>`, no longer stops a scan's link checks.
+- Response codes in the 400s are easier to read, and the lists fit a phone screen.
+- The ignore note field has a visible label, and screen readers announce the select-all box and the Actions button.
+- Rows on the Links screen can be ticked from the keyboard.
+- Screen readers announce the Filter panel as a dialog.
+- On a narrow screen the History table scrolls on its own instead of pushing the Overview sideways.
+
 ## 1.0.0-beta.8 - 2026-09-25
 
 ### Added

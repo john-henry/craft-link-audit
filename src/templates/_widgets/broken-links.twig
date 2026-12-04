@@ -1,5 +1,23 @@
 {% set query = scopedSite ? { site: scopedSite.handle } : {} %}
 
+{% css %}
+.link-audit-widget-count { display: flex; align-items: baseline; gap: var(--s); flex-wrap: wrap; color: inherit; }
+.link-audit-widget-count:hover { text-decoration: none; }
+.link-audit-widget-count:hover .link-audit-widget-label { text-decoration: underline; }
+.link-audit-widget-number { font-size: 34px; font-weight: 600; line-height: 1; color: var(--error-color); font-variant-numeric: tabular-nums; }
+.link-audit-widget-label { font-size: 15px; }
+.link-audit-widget-clear { display: flex; align-items: center; gap: var(--s); margin: 0; font-size: 15px; font-weight: 600; }
+.link-audit-widget-clear::before { color: var(--success-color); }
+.link-audit-widget-heading { margin: var(--l) 0 var(--xs); font-size: 12px; font-weight: 600; color: var(--light-text-color); }
+.link-audit-widget-pages { margin: 0; padding: 0; list-style: none; }
+.link-audit-widget-pages li { display: flex; justify-content: space-between; gap: var(--m); padding-block: 6px; border-block-end: 1px solid var(--hairline-color); }
+.link-audit-widget-pages li:last-child { border-block-end: 0; }
+.link-audit-widget-pages .link-audit-widget-page { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-audit-widget-pages .link-audit-widget-total { flex: none; color: var(--error-color); font-weight: 600; font-variant-numeric: tabular-nums; }
+.link-audit-widget-redirects { margin: var(--m) 0 0; }
+.link-audit-widget-foot { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s) var(--m); flex-wrap: wrap; margin-block-start: var(--l); padding-block-start: var(--m); border-block-start: 1px solid var(--hairline-color); }
+{% endcss %}
+
 {% if latestScan is null %}
     <div class="zilch">
         <p>{{ 'Nothing has been scanned yet.'|t('link-audit') }}</p>
@@ -9,48 +27,63 @@
     </div>
 {% else %}
     {% set idPrefix = 'link-audit-widget-' ~ random() %}
-    <div class="flex" style="flex-wrap:wrap;gap:28px">
-        <div>
-            <div style="font-size:28px;line-height:1.2">
-                <a href="{{ cpUrl('link-audit/broken', query) }}" aria-labelledby="{{ idPrefix }}-broken-count {{ idPrefix }}-broken-label">
-                    <span id="{{ idPrefix }}-broken-count">{{ broken }}</span>
-                </a>
-            </div>
-            <div class="light flex" style="align-items:center;gap:6px">
-                <span class="status {{ broken > 0 ? 'red' : 'green' }}" aria-hidden="true"></span>
-                <span id="{{ idPrefix }}-broken-label">{{ 'Broken'|t('link-audit') }}</span>
-            </div>
-        </div>
-        <div>
-            <div style="font-size:28px;line-height:1.2">
-                <a href="{{ cpUrl('link-audit/redirects', query|merge({ permanent: '1' })) }}" aria-labelledby="{{ idPrefix }}-permanent-count {{ idPrefix }}-permanent-label">
-                    <span id="{{ idPrefix }}-permanent-count">{{ permanentRedirects }}</span>
-                </a>
-            </div>
-            <div class="light flex" style="align-items:center;gap:6px;flex-wrap:wrap">
-                <span class="status blue" aria-hidden="true"></span>
-                <span id="{{ idPrefix }}-permanent-label">{{ 'Permanent Redirects'|t('link-audit') }}</span>
-                <span class="info" style="width:1.25em">{{ 'The pages these links point at have moved for good, and your content still carries the old addresses. The links still work, but they are worth updating.'|t('link-audit') }}</span>
-            </div>
-        </div>
-    </div>
 
-    <p class="light" style="margin-top:14px">
-        {% if multiSite %}
-            {% if scopedSite %}
-                {{ 'Counting {site} only.'|t('link-audit', { site: scopedSite.name|t('site') }) }}
+    {% if broken %}
+        <a class="link-audit-widget-count" href="{{ cpUrl('link-audit/links/broken', query) }}" aria-labelledby="{{ idPrefix }}-broken-count {{ idPrefix }}-broken-label">
+            <span class="link-audit-widget-number" id="{{ idPrefix }}-broken-count">{{ broken }}</span>
+            <span class="link-audit-widget-label" id="{{ idPrefix }}-broken-label">
+                {%- if brokenPageCount -%}
+                    {{ '{count, plural, =1{broken link} other{broken links}} on {pages, plural, =1{# page} other{# pages}}'|t('link-audit', { count: broken, pages: brokenPageCount }) }}
+                {%- else -%}
+                    {{ '{count, plural, =1{broken link} other{broken links}}'|t('link-audit', { count: broken }) }}
+                {%- endif -%}
+            </span>
+        </a>
+    {% else %}
+        <p class="link-audit-widget-clear" data-icon="check">{{ 'No broken links'|t('link-audit') }}</p>
+    {% endif %}
+
+    {% if pages|length %}
+        <h3 class="link-audit-widget-heading" id="{{ idPrefix }}-pages">{{ 'Fix these first'|t('link-audit') }}</h3>
+        <ul class="link-audit-widget-pages" aria-labelledby="{{ idPrefix }}-pages">
+            {% for page in pages %}
+                {% set editUrl = page.element and not page.hidden ? page.element.getCpEditUrl() : null %}
+                <li>
+                    {% if page.hidden %}
+                        <span class="link-audit-widget-page light">{{ 'A page you can’t view'|t('link-audit') }}</span>
+                    {% elseif page.element is null %}
+                        <span class="link-audit-widget-page light">{{ 'Gone'|t('link-audit') }}</span>
+                    {% elseif editUrl %}
+                        <a class="link-audit-widget-page" href="{{ editUrl }}">{{ page.element.uiLabel }}</a>
+                    {% else %}
+                        <span class="link-audit-widget-page">{{ page.element.uiLabel }}</span>
+                    {% endif %}
+                    <span class="link-audit-widget-total">
+                        <span aria-hidden="true">{{ page.total }}</span>
+                        <span class="visually-hidden">{{ '{count, plural, =1{# broken link} other{# broken links}}'|t('link-audit', { count: page.total }) }}</span>
+                    </span>
+                </li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+
+    {% if permanentRedirects %}
+        <p class="link-audit-widget-redirects">
+            <a href="{{ cpUrl('link-audit/links/redirects', query|merge({ permanent: '1' })) }}">{{ '{count, plural, =1{# permanent redirect} other{# permanent redirects}} worth updating'|t('link-audit', { count: permanentRedirects }) }}</a>
+        </p>
+    {% endif %}
+
+    <div class="link-audit-widget-foot">
+        <span class="light">
+            {% if latestScan.dateFinished %}
+                {{ 'Last scan {date}'|t('link-audit', { date: latestScan.dateFinished|timestamp('short', withPreposition=true) }) }}
             {% else %}
-                {{ 'Counting every site you can edit.'|t('link-audit') }}
+                {{ 'Last scan finished at an unknown time'|t('link-audit') }}
             {% endif %}
-        {% endif %}
-        {% if latestScan.dateFinished %}
-            {{ 'Last scanned {date}'|t('link-audit', { date: latestScan.dateFinished|datetime('short') }) }}
-        {% else %}
-            {{ 'Last scan finished at an unknown time'|t('link-audit') }}
-        {% endif %}
-    </p>
-
-    <p>
+            {% if multiSite %}
+                <span aria-hidden="true">·</span> {{ scopedSite ? scopedSite.name|t('site') : 'All your sites'|t('link-audit') }}
+            {% endif %}
+        </span>
         <a class="go" href="{{ cpUrl('link-audit', query) }}">{{ 'Open Link Audit'|t('link-audit') }}</a>
-    </p>
+    </div>
 {% endif %}

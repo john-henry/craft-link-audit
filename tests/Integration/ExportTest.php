@@ -4,6 +4,7 @@
  * @copyright Copyright (c) John Henry Donovan
  */
 
+use craft\elements\ContentBlock;
 use craft\elements\Entry;
 use craft\elements\User;
 use craft\helpers\StringHelper;
@@ -322,6 +323,34 @@ describe('The export service', function() {
             ->and($row[2])->toBe($entry->getUrl());
     });
 
+    // A Content Block has no entry type to name it and no block of its own on
+    // the edit screen, so the field holding it stands in for both.
+    it('names a Content Block link by its field and sends the Edit link to that field', function() {
+        $entry = exportEntry();
+        $entry->setFieldValue('laContentBlock', [
+            'fields' => [
+                'laBody' => '<p><a href="https://example.com/inside-a-content-block">Content block link</a></p>',
+            ],
+        ]);
+        Craft::$app->getElements()->saveElement($entry);
+
+        $siteId = (int)$entry->siteId;
+        LinkAudit::getInstance()->getScanService()->extractElement((int)$entry->id, Entry::class, $siteId);
+
+        $store = LinkAudit::getInstance()->getUrlStore();
+        $urlId = $store->upsert('https://example.com/inside-a-content-block', false);
+        $store->recordVerdict($urlId, new Verdict(status: UrlStatus::Broken, httpStatus: 404));
+
+        $row = exportRows(exportCsv(UrlStatus::Broken, [$siteId]))[1];
+        $reference = LinkAudit::getInstance()->getReportService()->references($urlId, [$siteId])[0];
+
+        expect($entry->getFieldValue('laContentBlock'))->toBeInstanceOf(ContentBlock::class)
+            ->and($reference['nested'])->toBeTrue()
+            ->and($reference['blockType'])->toBe('LA Content Block')
+            ->and($row[0])->toBe($entry->getUiLabel())
+            ->and($row[1])->toBe($entry->getCpEditUrl() . '#la-field-laContentBlock');
+    });
+
     it('says what the screen says, not what the database holds', function() {
         $user = UserFactory::factory()->create();
 
@@ -625,26 +654,84 @@ describe('The download endpoint', function() {
 });
 
 describe('The button on a list screen', function() {
-    it('sits in the filter bar carrying the screen and its filters', function() {
+    it('sits in the page header carrying the screen and its filters', function() {
         exportSeed('https://buttoned.example/one', exportSiteId(), [
             ['elementId' => (int)UserFactory::factory()->create()->id],
         ]);
 
-        $this->get('admin/link-audit/broken?host=buttoned.example')
+        $body = (string)$this->get('admin/link-audit/links/broken?host=buttoned.example')
             ->assertOk()
-            ->assertSee('Download CSV')
-            ->assertSee('data-icon="download"', false)
-            ->assertSee('link-audit/export/csv', false)
-            ->assertSee('verdict=broken', false)
-            ->assertSee('host=buttoned.example', false);
+            ->content;
+
+        $button = strpos($body, 'id="link-audit-export"');
+
+        expect($button)->not->toBeFalse()
+            ->and($button)->toBeGreaterThan((int)strpos($body, 'id="action-buttons"'))
+            ->and($button)->toBeLessThan((int)strpos($body, 'id="main-content"'))
+            ->and($body)->toContain('data-icon="download"')
+            ->and($body)->toContain('link-audit/export/csv')
+            ->and($body)->toContain('verdict=broken')
+            ->and($body)->toContain('host=buttoned.example');
     });
 
-    // The whole filter bar goes with the table when there is nothing to list,
-    // and a button offering to download an empty file goes with it.
+    // The Filter button and the export go with the table when there is
+    // nothing to list: nothing to narrow down, and no empty file to offer.
     it('is not offered when the screen has nothing on it', function() {
-        $this->get('admin/link-audit/broken')
+        $this->get('admin/link-audit/links/broken')
             ->assertOk()
-            ->assertDontSee('Download CSV');
+            ->assertDontSee('Download CSV')
+            ->assertDontSee('id="link-audit-filter-btn"', false);
+    });
+
+    // The filters sit behind one button in the header toolbar, so the button
+    // has to say when any are set: otherwise a narrowed list reads as the
+    // whole list.
+    it('counts the filters set on the Filter button and offers to clear them', function() {
+        exportSeed('https://buttoned.example/filtered', exportSiteId(), [
+            ['elementId' => (int)UserFactory::factory()->create()->id],
+        ]);
+
+        $body = (string)$this->get('admin/link-audit/links/broken?host=buttoned.example&internal=0')
+            ->assertOk()
+            ->content;
+
+        $button = strpos($body, 'id="link-audit-filter-btn"');
+
+        expect($button)->not->toBeFalse()
+            ->and($button)->toBeGreaterThan((int)strpos($body, 'id="toolbar"'))
+            ->and($button)->toBeLessThan((int)strpos($body, 'id="main-content"'))
+            ->and($body)->toContain('2 filters applied')
+            ->and($body)->toContain('Clear filters');
+
+        $plain = (string)$this->get('admin/link-audit/links/broken')->assertOk()->content;
+
+        expect($plain)->toContain('id="link-audit-filter-btn"')
+            ->and($plain)->not->toContain('filters applied')
+            ->and($plain)->not->toContain('Clear filters');
+    });
+
+    // The table's own search box is off; the one in the header drives it, and
+    // it has to start from the address so a reloaded or shared page searches
+    // for what it says it does. Clearing the filters keeps the search.
+    it('puts the search field in the header, filled from the address', function() {
+        exportSeed('https://buttoned.example/searched', exportSiteId(), [
+            ['elementId' => (int)UserFactory::factory()->create()->id],
+        ]);
+
+        $body = (string)$this->get('admin/link-audit/links/broken?search=buttoned&host=buttoned.example')
+            ->assertOk()
+            ->content;
+
+        $field = strpos($body, 'id="link-audit-search"');
+
+        expect($field)->not->toBeFalse()
+            ->and($field)->toBeGreaterThan((int)strpos($body, 'id="toolbar"'))
+            ->and($field)->toBeLessThan((int)strpos($body, 'id="main-content"'))
+            ->and($body)->toMatch('/id="link-audit-search"[^>]*value="buttoned"/')
+            ->and($body)->toContain('search: false')
+            ->and($body)->toContain('footerActions: bulkActions')
+            ->and($body)->toMatch('/id="link-audit-clear-filters"|href="[^"]*search=buttoned[^"]*"[^>]*id="link-audit-clear-filters"/')
+            ->and($body)->toMatch('/href="[^"]*search=buttoned[^"]*" id="link-audit-clear-filters"/');
     });
 
     // A filter left empty is left off the link rather than sent as a blank, so
@@ -661,7 +748,7 @@ describe('The button on a list screen', function() {
             redirectStatus: 302,
         ));
 
-        $this->get('admin/link-audit/redirects?permanent=0')
+        $this->get('admin/link-audit/links/redirects?permanent=0')
             ->assertOk()
             ->assertSee('permanent=0', false)
             ->assertDontSee('host=&', false);

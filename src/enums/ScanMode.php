@@ -63,8 +63,8 @@ enum ScanMode: string
     public function label(): string
     {
         return match ($this) {
-            self::Full => Craft::t('link-audit', 'Everything'),
-            self::Incremental => Craft::t('link-audit', 'Only what changed'),
+            self::Full => Craft::t('link-audit', 'All content'),
+            self::Incremental => Craft::t('link-audit', 'What changed'),
             self::Single => Craft::t('link-audit', 'One item'),
             self::CheckOnly => Craft::t('link-audit', 'URLs only'),
         };

@@ -1,10 +1,7 @@
+{% include 'link-audit/_includes/code-badges' %}
 {% css %}
 .link-audit-panel { margin-inline: var(--neg-padding); overflow: hidden; }
-.link-audit-code { display: inline-block; padding: 0 5px; border-radius: var(--radius-md); font-size: 11px; font-weight: 600; }
-.link-audit-code--2xx { background: var(--bg-success); color: var(--fg-success); }
-.link-audit-code--3xx { background: var(--bg-notice); color: var(--fg-notice); }
-.link-audit-code--4xx { background: var(--bg-error); color: var(--fg-error); }
-.link-audit-code--5xx { background: var(--bg-warning); color: var(--fg-warning); }
+.link-audit-panel .link-audit-code { padding: 0 5px; font-size: 11px; }
 .link-audit-panel__legend { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 8px; }
 .link-audit-panel__when { font-size: 11px; font-weight: 400; color: var(--fg-subtle); text-transform: none; letter-spacing: normal; }
 .link-audit-panel__body { padding: 0 18px; }
@@ -76,7 +73,8 @@
                                     {% set codeKind = broken.httpStatus < 300 ? '2xx' : (broken.httpStatus < 400 ? '3xx' : (broken.httpStatus < 500 ? '4xx' : '5xx')) %}
                                     <a class="link-audit-code link-audit-code--{{ codeKind }}"
                                        href="{{ cpUrl('link-audit/url', { hash: broken.urlHash, site: site.handle }) }}"
-                                       title="{{ 'See the full report for this link'|t('link-audit') }}">{{ broken.httpStatus }}</a>
+                                       title="{{ 'See the full report for this link'|t('link-audit') }}"
+                                       aria-label="{{ '{code}: see the full report for this link'|t('link-audit', { code: broken.httpStatus }) }}">{{ broken.httpStatus }}</a>
                                 {% endif %}
                             </li>
                         {% endfor %}
@@ -102,7 +100,7 @@
             {% endif %}
 
             <div class="link-audit-panel__foot">
-                <a class="go" href="{{ cpUrl('link-audit/broken', { site: site.handle }) }}">
+                <a class="go" href="{{ cpUrl('link-audit/links/broken', { site: site.handle }) }}">
                     {{ 'Every broken link on this site'|t('link-audit') }}
                 </a>
             </div>
@@ -170,22 +168,84 @@ window.LinkAuditBlockHash = window.location.hash;
         }
     }
 
+    // An anchor inside a rich text editor can't take focus, so the editor
+    // takes it with the caret inside the link, which is where a screen reader
+    // starts reading and where CKEditor opens its link balloon. A collapsed
+    // caret rather than a selection, so the next keystroke can't replace the
+    // link text. CKEditor redraws the DOM selection from its own model when it
+    // gains focus, so the caret is set through its API when the editor is
+    // one, and through the DOM selection otherwise. One character in, because
+    // at the very start CKEditor treats the caret as outside the link.
+    function placeCaret(editable, anchor) {
+        var textNode = anchor.firstChild && anchor.firstChild.nodeType === Node.TEXT_NODE
+            ? anchor.firstChild
+            : null;
+        var offset = textNode && textNode.length > 1 ? 1 : 0;
+        var editor = editable.ckeditorInstance;
+
+        if (editor && textNode) {
+            try {
+                var view = editor.editing.view;
+                var viewPosition = view.domConverter.domPositionToView(textNode, offset);
+
+                if (viewPosition) {
+                    var modelPosition = editor.editing.mapper.toModelPosition(viewPosition);
+
+                    editor.model.change(function(writer) {
+                        writer.setSelection(modelPosition);
+                    });
+                    view.focus();
+
+                    return;
+                }
+            } catch (e) {
+                // An editor build without these APIs falls through to the
+                // plain DOM selection below.
+            }
+        }
+
+        editable.focus({ preventScroll: true });
+
+        var range = document.createRange();
+
+        if (textNode) {
+            range.setStart(textNode, offset);
+        } else {
+            range.selectNodeContents(anchor);
+        }
+
+        range.collapse(true);
+
+        var selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+    }
+
     function flash(target) {
         revealTab(target);
         target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        target.style.outline = '3px solid #e0326e';
-        target.style.outlineOffset = '3px';
-        target.style.boxShadow = '0 0 0 6px rgba(224, 50, 110, 0.15)';
-        target.style.borderRadius = 'var(--large-border-radius, 5px)';
 
-        // A Matrix block or field container carries no tabindex of its own;
-        // the anchor found inside it does. Only the fallback (the container
-        // itself) needs one added to take focus programmatically.
-        if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) {
-            target.setAttribute('tabindex', '-1');
+        var editable = target.closest('[contenteditable="true"]');
+
+        if (editable && editable !== target) {
+            placeCaret(editable, target);
+        } else {
+            // A Matrix entry or field container carries no tabindex of its
+            // own, so it needs one to take focus programmatically.
+            if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) {
+                target.setAttribute('tabindex', '-1');
+            }
+
+            target.focus({ preventScroll: true });
         }
 
-        target.focus({ preventScroll: true });
+        // After the caret: moving CKEditor's selection redraws the anchor and
+        // drops any style the editor didn't set itself. The style lives only
+        // in the DOM, never in the editor's data, so it is never saved.
+        target.style.outline = '3px solid var(--focus-outline-medium)';
+        target.style.outlineOffset = '3px';
+        target.style.boxShadow = '0 0 0 6px hsl(from var(--focus-outline-medium) h s l / 15%)';
+        target.style.borderRadius = 'var(--large-border-radius, 5px)';
         announce(foundMessage);
 
         window.setTimeout(function() {
@@ -200,17 +260,23 @@ window.LinkAuditBlockHash = window.location.hash;
         return handle ? document.getElementById('fields-' + handle + '-field') : null;
     }
 
+    // A Matrix field shows its entries as blocks or as cards, depending on
+    // the field's view mode.
     function blockTarget(id) {
-        return id ? document.querySelector('.matrixblock[data-id="' + id + '"]') : null;
+        return id
+            ? document.querySelector('.matrixblock[data-id="' + id + '"], .elements.cards .element[data-id="' + id + '"]')
+            : null;
     }
 
     // A big rich text field is a poor answer to "where is it?", so the anchor
     // itself is looked for inside the container, first by its href as typed
-    // and then by its text. Only when neither finds it does the whole field
-    // take the highlight.
+    // and then by its text. Only rich text is searched: other fields can
+    // render an anchor of their own with the same href, like the Link field's
+    // button for opening the URL. When nothing matches, the whole field takes
+    // the highlight.
     function anchorWithin(container, rawHref, text) {
         if (rawHref) {
-            var anchors = container.querySelectorAll('a[href]');
+            var anchors = container.querySelectorAll('[contenteditable="true"] a[href]');
 
             for (var i = 0; i < anchors.length; i++) {
                 if (anchors[i].getAttribute('href') === rawHref) {
@@ -220,7 +286,7 @@ window.LinkAuditBlockHash = window.location.hash;
         }
 
         if (text) {
-            var candidates = container.querySelectorAll('a');
+            var candidates = container.querySelectorAll('[contenteditable="true"] a');
 
             for (var j = 0; j < candidates.length; j++) {
                 if (candidates[j].textContent.trim() === text) {

@@ -30,7 +30,7 @@ function jsTTemplateStrings(): array
 {
     $keys = [];
 
-    foreach (['index.twig', '_includes/url-table.twig'] as $file) {
+    foreach (['index.twig', 'ignored.twig', '_includes/url-table.twig'] as $file) {
         $source = (string)file_get_contents(dirname(__DIR__, 2) . '/src/templates/' . $file);
 
         preg_match_all("/Craft\\.t\\('link-audit', '((?:[^'\\\\]|\\\\.)*)'/", $source, $matches);
@@ -99,7 +99,7 @@ describe('The screens', function() {
         $restore = jsTTranslate('URL copied.', 'Seoladh cóipeáilte.');
 
         try {
-            $this->get('admin/link-audit/broken')
+            $this->get('admin/link-audit/links/broken')
                 ->assertOk()
                 ->assertSee('Craft.translations["link-audit"]["URL copied."] = "Seoladh c', false);
         } finally {

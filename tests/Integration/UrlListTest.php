@@ -243,7 +243,7 @@ describe('The table endpoint', function() {
             'per_page' => 5,
         ]);
 
-        $counts = array_column($json['data'], 'refs');
+        $counts = array_column(array_column($json['data'], 'refs'), 'count');
         $sorted = $counts;
         rsort($sorted);
 
@@ -262,7 +262,7 @@ describe('The row controls', function() {
         // hidden span inside is still something, so an icon-only button built
         // that way comes out lopsided. The label goes on `aria-label` and the
         // button is left empty, which is what Craft's own copytext button does.
-        $this->get('admin/link-audit/broken')
+        $this->get('admin/link-audit/links/broken')
             ->assertOk()
             // Both controls close immediately after their `aria-label`, so
             // neither carries a child node for Craft to space the icon off.
@@ -271,7 +271,7 @@ describe('The row controls', function() {
     });
 
     it('wires a busy state and a notice onto the row actions', function() {
-        $this->get('admin/link-audit/broken')
+        $this->get('admin/link-audit/links/broken')
             ->assertOk()
             ->assertSee('spinner spinner-absolute', false)
             ->assertSee("classList.toggle('loading', busy)", false)
@@ -284,7 +284,7 @@ describe('The row controls', function() {
     });
 
     it('gives the rows the same vertical rhythm Craft gives its own tables', function() {
-        $this->get('admin/link-audit/broken')
+        $this->get('admin/link-audit/links/broken')
             ->assertOk()
             ->assertSee('#link-audit-table-wrap table.data tbody td { padding-block: var(--m); }', false);
     });
@@ -330,7 +330,7 @@ describe('The code column', function() {
             (int)UserFactory::factory()->create()->id,
         );
 
-        $this->get('admin/link-audit/redirects')
+        $this->get('admin/link-audit/links/redirects')
             ->assertOk()
             ->assertSee('if (!value.redirectStatus) {', false)
             ->assertSee('link-audit-code-pair', false)
@@ -444,7 +444,7 @@ describe('The list screens', function() {
     it('renders the broken list with its explanation', function() {
         listSeed([['url' => 'https://example.com/gone']], (int)UserFactory::factory()->create()->id);
 
-        $this->get('admin/link-audit/broken')
+        $this->get('admin/link-audit/links/broken')
             ->assertOk()
             ->assertSee('Anybody clicking one of them lands nowhere');
     });
@@ -455,9 +455,9 @@ describe('The list screens', function() {
             (int)UserFactory::factory()->create()->id,
         );
 
-        $this->get('admin/link-audit/redirects')
+        $this->get('admin/link-audit/links/redirects')
             ->assertOk()
-            ->assertSee('your content is still carrying the old address');
+            ->assertSee('A permanent one is worth changing to the Goes To address');
     });
 
     it('explains what unverifiable means rather than calling it broken', function() {
@@ -466,9 +466,9 @@ describe('The list screens', function() {
             (int)UserFactory::factory()->create()->id,
         );
 
-        $this->get('admin/link-audit/blocked')
+        $this->get('admin/link-audit/links/blocked')
             ->assertOk()
-            ->assertSee('None of these is necessarily broken');
+            ->assertSee('These sites turn away automated checks');
     });
 
     it('gives the unreachable ones a screen of their own', function() {
@@ -477,13 +477,13 @@ describe('The list screens', function() {
             (int)UserFactory::factory()->create()->id,
         );
 
-        $this->get('admin/link-audit/no-answer')
+        $this->get('admin/link-audit/links/no-answer')
             ->assertOk()
             ->assertSee('These did not answer when they were asked');
     });
 
     it('shows an empty state rather than an empty table', function() {
-        $this->get('admin/link-audit/broken')
+        $this->get('admin/link-audit/links/broken')
             ->assertOk()
             ->assertSee('Nothing broken on this site');
     });
@@ -495,7 +495,7 @@ describe('The ignored screen', function() {
             ->delete(johnhenry\linkaudit\records\IgnoreRecord::tableName())
             ->execute();
 
-        $this->get('admin/link-audit/ignored')
+        $this->get('admin/link-audit/links/ignored')
             ->assertOk()
             ->assertSee('Nothing has been ignored');
     });
@@ -516,7 +516,7 @@ describe('The ignored screen', function() {
             'The client knows about this one.',
         );
 
-        $this->get('admin/link-audit/ignored')
+        $this->get('admin/link-audit/links/ignored')
             ->assertOk()
             ->assertSee($url)
             ->assertSee('The client knows about this one.')

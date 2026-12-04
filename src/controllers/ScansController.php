@@ -94,13 +94,13 @@ class ScansController extends BaseController
         $this->requirePostRequest();
         $this->requirePermission(self::PERMISSION_RUN_SCANS);
 
-        $mode = $this->request->getBodyParam('mode') === ScanMode::Incremental->value
-            ? ScanMode::Incremental
-            : ScanMode::Full;
+        $posted = (string)$this->request->getBodyParam('mode');
+        $mode = $posted === ScanMode::Incremental->value ? ScanMode::Incremental : ScanMode::Full;
+        $recheckAll = $posted === 'full-recheck';
         $siteId = $this->resolveSiteId($this->request->getBodyParam('siteId'));
 
         try {
-            LinkAudit::$plugin->getScanService()->startScan($mode, $siteId);
+            LinkAudit::$plugin->getScanService()->startScan($mode, $siteId, recheckAll: $recheckAll);
         } catch (ScanInProgressException) {
             $this->setFailFlash(Craft::t(
                 'link-audit',

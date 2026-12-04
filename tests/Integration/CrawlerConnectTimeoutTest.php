@@ -12,12 +12,11 @@ use johnhenry\linkaudit\LinkAudit;
 use Psr\Http\Message\RequestInterface;
 
 // ---------------------------------------------------------------------------
-// The crawler used to ask Guzzle to stream the response, which reads as the
-// careful thing to do and quietly costs the connect timeout: a streamed request
+// The crawler must not ask Guzzle to stream the response: a streamed request
 // goes through Guzzle's stream handler, and that handler has no connect timeout
-// at all. The Connect Timeout setting was dropped on every page fetched, so a
-// host accepting nothing cost the whole request timeout instead of the couple
-// of seconds it was set to.
+// at all. The Connect Timeout setting would be dropped on every page fetched,
+// so a host accepting nothing would cost the whole request timeout instead of
+// the couple of seconds it was set to.
 //
 // A sink keeps the body out of memory without that: php://temp holds up to the
 // cap and spills the rest to a file. The sink is left sitting at the end of
@@ -52,8 +51,8 @@ it('hands every request a sink of its own', function() {
 });
 
 it('reads the body back after the sink has been written to', function() {
-    // The regression this guards is silent: without the rewind the crawler
-    // returns nothing for every page, and a scan simply finds no links.
+    // Without the rewind the crawler returns nothing for every page, and a scan
+    // silently finds no links.
     $html = '<html><body><a href="https://example.com/a">A</a></body></html>';
 
     $stack = HandlerStack::create(function (RequestInterface $request, array $options) use ($html) {

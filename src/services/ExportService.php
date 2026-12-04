@@ -14,6 +14,7 @@ use craft\helpers\DateTimeHelper;
 use craft\helpers\Db;
 use DateTimeInterface;
 use Generator;
+use johnhenry\linkaudit\enums\BrokenCause;
 use johnhenry\linkaudit\enums\UrlStatus;
 use johnhenry\linkaudit\LinkAudit;
 use johnhenry\linkaudit\models\Verdict;
@@ -100,7 +101,7 @@ class ExportService extends Component
      * @param int[] $siteIds The sites to read references on. The caller fences
      *                       this: nothing here checks who is asking.
      * @param array<string, mixed> $filters Any of `host`, `elementType`,
-     *                                      `source`, `permanent`, `internal` and `search`,
+     *                                      `source`, `permanent`, `cause`, `internal` and `search`,
      *                                      exactly as the list screen carries
      *                                      them.
      * @return Generator<int, string> The file, in chunks.
@@ -166,7 +167,7 @@ class ExportService extends Component
      * @param UrlStatus $status The verdict being exported.
      * @param int[] $siteIds The sites to read references on.
      * @param array<string, mixed> $filters Any of `host`, `elementType`,
-     *                                      `source`, `permanent`, `internal` and `search`.
+     *                                      `source`, `permanent`, `cause`, `internal` and `search`.
      * @return int The number of reference rows.
      * @author John Henry Donovan <info@johnhenry.ie>
      * @since 1.0.0
@@ -636,6 +637,12 @@ class ExportService extends Component
 
         if ($permanent !== '') {
             $query->andWhere(['u.redirectPermanent' => $permanent === '1']);
+        }
+
+        $cause = BrokenCause::tryFrom(trim((string)($filters['cause'] ?? '')));
+
+        if ($status === UrlStatus::Broken && $cause !== null) {
+            $query->andWhere($cause->condition('u'));
         }
 
         $internal = trim((string)($filters['internal'] ?? ''));
