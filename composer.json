@@ -2,7 +2,7 @@
   "name": "johnhenry/craft-link-audit",
   "description": "Finds broken links in your Craft content, checks each unique address once, and shows which entries to fix.",
   "type": "craft-plugin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "keywords": [
     "broken links",
     "link checker",
