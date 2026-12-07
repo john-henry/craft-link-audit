@@ -21,6 +21,7 @@ use johnhenry\linkaudit\enums\BrokenCause;
 use johnhenry\linkaudit\enums\ScanMode;
 use johnhenry\linkaudit\enums\ScanStatus;
 use johnhenry\linkaudit\enums\UrlStatus;
+use johnhenry\linkaudit\helpers\UrlNormaliser;
 use johnhenry\linkaudit\LinkAudit;
 use johnhenry\linkaudit\models\ExtractedLink;
 use johnhenry\linkaudit\models\Verdict;
@@ -1054,6 +1055,46 @@ class ReportService extends Component
     }
 
     /**
+     * What a stand-in row is called once its target can no longer be loaded.
+     *
+     * The stand-in keeps only the target's ID, so the element type comes from
+     * the raw href of one of the row's references: a reference tag such as
+     * `{entry:123@1:url}` names its type by ref handle. A Link field or a
+     * relation leaves no tag behind, and is named without a type.
+     *
+     * @param string $url The stand-in URL.
+     * @param int $elementId The target element's ID.
+     * @return string The label.
+     * @author John Henry Donovan <info@johnhenry.ie>
+     * @since 1.0.1
+     */
+    private function _missingTargetLabel(string $url, int $elementId): string
+    {
+        $rawHref = (new Query())
+            ->select(['r.rawHref'])
+            ->from(['r' => ReferenceRecord::tableName()])
+            ->innerJoin(['u' => UrlRecord::tableName()], '[[u.id]] = [[r.urlId]]')
+            ->where(['u.urlHash' => UrlNormaliser::hash($url)])
+            ->andWhere(['not', ['r.rawHref' => null]])
+            ->scalar();
+
+        $rawHref = is_string($rawHref) ? rawurldecode($rawHref) : '';
+
+        if (preg_match('/^\{(?P<refHandle>\w+):/', $rawHref, $matches) === 1) {
+            $elementType = Craft::$app->getElements()->getElementTypeByRefHandle($matches['refHandle']);
+
+            if ($elementType !== null) {
+                return Craft::t('link-audit', 'Missing {type} (ID {id})', [
+                    'type' => $elementType::lowerDisplayName(),
+                    'id' => $elementId,
+                ]);
+            }
+        }
+
+        return Craft::t('link-audit', 'Missing element (ID {id})', ['id' => $elementId]);
+    }
+
+    /**
      * A URL label cut down to the width of the links panel.
      *
      * The panel is a narrow column, and cutting a URL's tail off cuts off the
@@ -1315,7 +1356,9 @@ class ReportService extends Component
      * row, which is answered with the target element's own title: the stand-in
      * is a storage key for a link whose target has no URL, and a storage key
      * names nothing an editor recognises. A target that cannot be loaded any
-     * more keeps the stand-in, since a blank would be worse.
+     * more, usually because it was deleted, is named by its ID and by the
+     * element type its reference tag asked for, see
+     * {@see self::_missingTargetLabel()}.
      *
      * @param string $url The stored URL.
      * @param int $siteId The site being read.
@@ -1334,7 +1377,11 @@ class ReportService extends Component
         $elementId = (int)substr($url, strlen($standInScheme) + 1);
         $element = Craft::$app->getElements()->getElementById($elementId, null, $siteId);
 
-        return $element?->getUiLabel() ?? $url;
+        if ($element !== null) {
+            return $element->getUiLabel();
+        }
+
+        return $this->_missingTargetLabel($url, $elementId);
     }
 
     /**

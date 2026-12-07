@@ -1,5 +1,10 @@
 # Release Notes for Link Audit
 
+## 1.0.1 - 2026-12-07
+
+### Fixed
+- A link to an entry that has since been deleted is now named as a missing entry with its ID, instead of an internal `element:` code.
+
 ## 1.0.0 - 2026-12-04
 
 ### Added

@@ -519,4 +519,6 @@ return [
     'Nothing on {site} points at this URL.' => 'Nothing on {site} points at this URL.',
     '{site} ({count, plural, =1{# place} other{# places}})' => '{site} ({count, plural, =1{# place} other{# places}})',
     'Also on {sites}.' => 'Also on {sites}.',
+    'Missing element (ID {id})' => 'Missing element (ID {id})',
+    'Missing {type} (ID {id})' => 'Missing {type} (ID {id})',
 ];

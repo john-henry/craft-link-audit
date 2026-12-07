@@ -288,6 +288,29 @@ describe('ReportService::topBrokenByPlaces', function() {
         expect($top[0]['label'])->toBe($expected)
             ->and($top[0]['label'])->not->toContain('element:');
     });
+
+    // A reference tag keeps pointing at an entry after the entry is deleted,
+    // and the storage key is all that is left of the target. The raw href
+    // still says what kind of element it was.
+    it('names a stand-in row whose target is gone by the type its link asked for', function() {
+        $url = ovUrl(['url' => 'element:999999999', 'host' => '']);
+        ovReference($url, ovElementId(), [
+            'rawHref' => '{entry:999999999@1:url||https://example.com/old}',
+            'linkText' => 'contact us',
+        ]);
+
+        $top = ovReport()->topBrokenByPlaces($this->siteId);
+
+        expect($top[0]['label'])->toBe('Missing entry (ID 999999999)');
+    });
+
+    it('names a stand-in row whose target is gone without a type when no reference tag says one', function() {
+        $url = ovUrl(['url' => 'relation:999999998', 'host' => '']);
+        ovReference($url, ovElementId());
+
+        expect(ovReport()->urlLabel('relation:999999998', $this->siteId))
+            ->toBe('Missing element (ID 999999998)');
+    });
 });
 
 describe('The overview screen', function() {
